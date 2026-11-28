@@ -6,9 +6,16 @@ import bpy
 from bpy.props import CollectionProperty, StringProperty
 from bpy.types import Context, PropertyGroup, Scene, UILayout
 
-from ..business.sky import sky_inputs
-from ..business.sky.sky import RESOURCE_VERSION, controller_for, root_for
+from ..business.sky import sky_color, sky_inputs, sky_legacy
+from ..business.sky.sky import (
+    MODERN_VERSIONS,
+    RESOURCE_VERSION,
+    WORLD_REFERENCE,
+    controller_for,
+    root_for,
+)
 from ..business.sky.sky_modes import actual_structure
+from ..business.sky.sky_schema import NEUTRAL_COLOR
 from ..business.sky.sky_state import SLOTS, VALUES, effective_values
 from ..core.runtime import mutation_allowed
 from ..module import sky as sky_module
@@ -17,7 +24,7 @@ from . import common
 
 STATE_PROPERTY: Final = "oxal_mc_studio_sky_ui"
 
-FIELDS: Final[dict[str, tuple[str, bool | int | float | str]]] = {
+FIELDS: Final[dict[str, tuple[str, bool | int | float | str | tuple[float, ...]]]] = {
     "presets_open": ("工程天空参数保存", False),
     "time_open": ("时间", False),
     "transition_open": ("日出 / 日落过渡时间", False),
@@ -47,6 +54,9 @@ FIELDS: Final[dict[str, tuple[str, bool | int | float | str]]] = {
     "sun_size": ("太阳画面大小", 1.0),
     "sun_brightness": ("太阳贴图亮度", 6.0),
     "sun_saturation": ("日光饱和度", 1.0),
+    "sun_color": ("太阳贴图颜色", NEUTRAL_COLOR),
+    "sun_light_color": ("日光颜色", NEUTRAL_COLOR),
+    "day_color": ("白天天空颜色", NEUTRAL_COLOR),
     "day_saturation": ("白天天空饱和度", 1.0),
     "sun_fade": ("太阳渐显开始", 5.5),
     "sun_transition": ("太阳过渡时长", 2.0),
@@ -56,6 +66,9 @@ FIELDS: Final[dict[str, tuple[str, bool | int | float | str]]] = {
     "moon_size": ("月亮大小", 1.0),
     "night_ambient": ("月夜环境光", 0.08),
     "moon_saturation": ("月光饱和度", 1.0),
+    "moon_color": ("月亮贴图颜色", NEUTRAL_COLOR),
+    "moon_light_color": ("月光颜色", NEUTRAL_COLOR),
+    "night_color": ("夜晚天空颜色", NEUTRAL_COLOR),
     "night_saturation": ("夜晚天空饱和度", 1.0),
     "moon_temperature": ("月光冷暖", 0.25),
     "moon_softness": ("月光柔和", 0.1),
@@ -119,23 +132,6 @@ FIELDS.update(
 SHORT = {
     "start_time": "起始",
     "frames_per_hour": "帧/时",
-    "sun_energy": "日光",
-    "ambient_energy": "环境",
-    "sun_size": "贴图大小",
-    "sun_brightness": "贴图亮度",
-    "sun_saturation": "日光饱和度",
-    "day_saturation": "天空饱和度",
-    "sun_fade": "渐显",
-    "sun_transition": "时长",
-    "moon_energy": "月光",
-    "night_ambient": "环境",
-    "moon_size": "贴图大小",
-    "moon_brightness": "贴图亮度",
-    "night_saturation": "夜空饱和度",
-    "moon_temperature": "冷暖",
-    "moon_softness": "柔和",
-    "moon_fade": "渐显",
-    "moon_transition": "时长",
     "stars_brightness": "亮度",
     "stars_density": "密度",
     "stars_size": "大小",
@@ -152,7 +148,6 @@ SHORT = {
     "cloud_shadow_distance": "阴影 N×N",
 }
 FULL = {
-    "moon_phase",
     "stars_enabled",
     "fog_gradient",
     "fog_scattering",
@@ -189,12 +184,11 @@ class _SkyUI(common.UI):
     def __init__(self, context, state, folds):
         super().__init__(context, state, FIELDS, SHORT, FULL)
         self.folds = folds
-        self.base = getattr(context.scene, VALUES)
 
     def prop(self, layout, name, *args, **kwargs):
         previous = self.state
         if name in {"preset_slot", "preset_keyframes", "cloud_distance", "cloud_shadow_distance"}:
-            self.state = self.base
+            self.state = getattr(self.context.scene, VALUES)
         try:
             index = sky_inputs.group_index(self.state)
             field = sky_inputs.key(name, index)
@@ -228,21 +222,57 @@ def _mode(layout, label, mode, active: Any = False):
     item.mode = mode
 
 
+def _legacy_controls(box, ui, scene, controller, owner):
+    box.label(text="旧版天空 · 原工程参数", icon="WORLD")
+    _action(box, f"一键升级到最新天空 (v{RESOURCE_VERSION})", "upgrade_sky", "FILE_REFRESH")
+    if owner == controller and (controller.library or controller.override_library or
+                                tuple(controller.users_scene) != (scene,)):
+        ui.note(box, "此天空控制器为共享或关联数据，参数只读。", "INFO")
+        box.enabled = False
+    for section, icon, fields in (
+        ("time_open", "TIME", ("auto_time", "time", "start_time", "frames_per_hour")),
+        ("sun_open", "LIGHT_SUN", ("azimuth", "sun_energy", "ambient_energy", "sun_size",
+                                   "sun_brightness", "sun_saturation", "day_saturation")),
+        ("moon_open", "LIGHT_AREA", ("moon_phase", "moon_energy", "night_ambient", "moon_size",
+                                     "moon_brightness", "moon_temperature", "moon_saturation", "night_saturation")),
+        ("stars_open", "WORLD", ("stars_enabled", "stars_brightness", "stars_density", "stars_size")),
+        ("volume_open", "VOLUME_DATA", ("fog_enabled", "fog_base", "fog_density", "fog_distance", "fog_transition")),
+    ):
+        controls = ui.section(box, section, icon)
+        if controls is not None:
+            for field in fields:
+                path = sky_legacy.input_path(owner, field)
+                if path is not None:
+                    controls.prop(owner, path, text=FIELDS[field][0])
+
+
 def draw(layout: UILayout, context: Context):
     folds = getattr(context.window_manager, STATE_PROPERTY)
     scene = cast(Scene, context.scene)
+    box = layout.box()
+    box.enabled = mutation_allowed() and not sky_module.busy(scene.session_uid)
+    try:
+        legacy = sky_legacy.active_controls(scene)
+    except ValueError as exc:
+        _SkyUI(context, None, folds).note(layout, str(exc), "ERROR")
+        return
+    if legacy is not None:
+        _, controller, owner = legacy
+        _legacy_controls(box, _SkyUI(context, owner, folds), scene, controller, owner)
+        return
     state = getattr(scene, VALUES)
     effective = effective_values(scene)
     ui = _SkyUI(context, effective, folds)
-    box = layout.box()
-    box.enabled = mutation_allowed() and not sky_module.busy(scene.session_uid)
     needs_activation = False
     root = None
+    controller = None
     structure = None
     try:
         root = root_for(scene)
         if root is not None:
-            structure = actual_structure(controller_for(root))
+            controller = controller_for(root)
+            if root.get(VERSION) in MODERN_VERSIONS:
+                structure = actual_structure(controller)
         needs_activation = sky_module.needs_activation(scene)
     except ValueError as exc:
         box.enabled = False
@@ -252,8 +282,20 @@ def draw(layout: UILayout, context: Context):
     load_row.operator("oxal_mc_studio.load_sky", text="加载 / 激活 OXAL 天空", icon="IMPORT")
     if needs_activation:
         ui.note(box, "当前 World 或参数绑定未激活，请点击加载/激活", "ERROR")
-    if root is not None and root.get(VERSION) != RESOURCE_VERSION:
-        ui.note(box, "已有 Beta 天空需要明确修复；保留动画、材质及绑定，冲突拒绝。", "ERROR")
+    needs_upgrade = (
+        root is not None
+        and controller is not None
+        and (
+            root.get(VERSION) != RESOURCE_VERSION
+            or not controller.get(sky_color.MARKER)
+            or not controller.get(sky_color.CELESTIAL_MARKER)
+        )
+    )
+    if needs_upgrade:
+        ui.note(box, f"检测到旧版天空或未启用完整色盘，可一键升级至最新 v{RESOURCE_VERSION}。", "INFO")
+        _action(box, f"一键升级到最新天空 (v{RESOURCE_VERSION})", "upgrade_sky", "FILE_REFRESH")
+    if root is not None and root.get(VERSION) not in MODERN_VERSIONS:
+        ui.note(box, "旧版天空可继续调整基本参数。修复后可使用新版云模式。", "INFO")
         _mode(box, "修复已有 Beta 天空", "REPAIR")
     elif root is not None:
         _mode(box, "检查 / 修复已加载天空", "REPAIR")
@@ -370,32 +412,47 @@ def draw(layout: UILayout, context: Context):
         )
         if settings is not None:
             if is_day:
-                ui.fields(
-                    settings,
-                    "sun_energy",
-                    "ambient_energy",
-                    "sun_size",
-                    "sun_brightness",
-                    "sun_saturation",
-                    "day_saturation",
-                    "sun_fade",
-                    "sun_transition",
+                rows = (
+                    (("sun_energy", "日光强度"), ("ambient_energy", "环境强度")),
+                    (("sun_size", "贴图大小"), ("sun_brightness", "贴图亮度")),
+                    (("sun_fade", "渐显开始"), ("sun_transition", "过渡时长")),
                 )
             else:
-                ui.fields(
-                    settings,
-                    "moon_phase",
-                    "moon_energy",
-                    "night_ambient",
-                    "moon_brightness",
-                    "moon_size",
-                    "moon_saturation",
-                    "night_saturation",
-                    "moon_temperature",
-                    "moon_softness",
-                    "moon_fade",
-                    "moon_transition",
+                ui.prop(settings, "moon_phase")
+                rows = (
+                    (("moon_energy", "月光强度"), ("night_ambient", "环境强度")),
+                    (("moon_size", "贴图大小"), ("moon_brightness", "贴图亮度")),
+                    (("moon_fade", "渐显开始"), ("moon_transition", "过渡时长")),
+                    (("moon_temperature", "月光冷暖"), ("moon_softness", "月光柔和")),
                 )
+            for pair in rows:
+                ui.paired(settings, *pair)
+            ui.prop(settings, "sun_saturation" if is_day else "moon_saturation")
+            celestial_tone = settings.column(align=True)
+            if (root is None or controller is None
+                    or controller.get(sky_color.CELESTIAL_MARKER) == sky_color.CELESTIAL_VERSION):
+                ui.prop(celestial_tone, "sun_color" if is_day else "moon_color")
+                ui.prop(celestial_tone, "sun_light_color" if is_day else "moon_light_color")
+            elif sky_color.celestial_is_coupled(controller):
+                ui.prop(celestial_tone, "sun_color" if is_day else "moon_color", text="贴图与灯光（联动）")
+                _action(celestial_tone, "分离贴图与灯光颜色", "enable_celestial_colors", "COLOR")
+            else:
+                _action(celestial_tone, "启用日月配色", "enable_celestial_colors", "COLOR")
+            tone = settings.column(align=True)
+            tone.label(text="白天天空" if is_day else "夜晚天空")
+            color = "day_color" if is_day else "night_color"
+            saturation = "day_saturation" if is_day else "night_saturation"
+            if root is None or controller is None or controller.get(sky_color.MARKER):
+                ui.prop(tone, color, text="颜色")
+            else:
+                try:
+                    sky_color.insertion_point(scene, root.get(WORLD_REFERENCE), controller)
+                except ValueError as exc:
+                    ui.note(tone, str(exc), "INFO")
+                    ui.note(tone, "时间、饱和度及原有光照参数可继续调整。")
+                else:
+                    _action(tone, "启用天空配色", "enable_sky_colors", "COLOR")
+            ui.prop(tone, saturation, text="饱和度")
         if not is_day:
             stars = ui.section(celestial, "stars_open", "WORLD")
             if stars is not None:
@@ -454,22 +511,17 @@ def draw(layout: UILayout, context: Context):
     cloud = ui.section(box, "cloud_open", "PARTICLES")
     if cloud is not None:
         modes = cloud.column(align=True)
-        modes.enabled = root is not None and root.get(VERSION) == RESOURCE_VERSION
+        modes.enabled = root is not None and root.get(VERSION) in MODERN_VERSIONS
         applied = structure or {}
         _mode(modes, "启用云", "MASTER", applied.get("cloud_enabled"))
         _mode(modes, "启用云光照", "LIGHT", applied.get("cloud_light"))
         if eevee:
             _mode(modes, "启用 Eevee 高级云光照", "ADVANCED", applied.get("cloud_advanced"))
         _mode(modes, "启用云阴影", "SHADOW", applied.get("cloud_shadow"))
-        if eevee:
-            ui.note(cloud, "云距离和阴影距离越大，渲染开销越高。", "INFO")
-            quality = cloud.box()
-            quality.enabled = root is not None and root.get(VERSION) == RESOURCE_VERSION
-            quality.label(text="阴影投影精度 · 明确应用")
-            for key, label in (("ORIGINAL", "恢复各灯原值"), ("LARGE", "适合大范围 · 0.01"),
-                               ("WIDE", "更大范围 · 0.02")):
-                quality.operator("oxal_mc_studio.sky_shadow_quality", text=label).quality = key
-            ui.note(quality, "数值更大时阴影更粗、占缓存更少；影响本天空灯投射的所有物体阴影。原值默认保留。", "INFO")
+        if (shading is not None and shading.type == "MATERIAL" and not shading.use_scene_lights
+                and applied.get("cloud_enabled") and (applied.get("cloud_light") or applied.get("cloud_advanced"))):
+            ui.note(cloud, "当前材质预览已关闭场景灯光。开启后可预览云光照。", "INFO")
+            cloud.prop(shading, "use_scene_lights", text="材质预览使用场景灯光")
         if effective.auto_time:
             ui.note(cloud, "云光照自动过渡：随天空自动时间启用", "CHECKMARK")
         else:
@@ -491,6 +543,18 @@ def draw(layout: UILayout, context: Context):
                 ui.note(cloud, title)
                 ui.paired(cloud, (energy, "强度"), (angle, "角度"))
                 ui.fields(cloud, transition)
+        else:
+            ui.note(cloud, "手动云光照")
+            ui.paired(cloud, ("cloud_day_energy", "强度"), ("cloud_day_angle", "角度"))
+        if eevee:
+            ui.note(cloud, "云距离和阴影距离越大，渲染开销越高。", "INFO")
+            quality = cloud.box()
+            quality.enabled = root is not None and root.get(VERSION) == RESOURCE_VERSION
+            quality.label(text="阴影投影精度 · 明确应用")
+            for key, label in (("ORIGINAL", "恢复各灯原值"), ("LARGE", "适合大范围 · 0.01"),
+                               ("WIDE", "更大范围 · 0.02")):
+                quality.operator("oxal_mc_studio.sky_shadow_quality", text=label).quality = key
+            ui.note(quality, "数值更大时阴影更粗、占缓存更少；影响本天空灯投射的所有物体阴影。原值默认保留。", "INFO")
         ui.prop(cloud, "cloud_moving")
         ui.fields(cloud, "cloud_height", "cloud_rotation")
         ui.fields(cloud, "cloud_distance", "cloud_shadow_distance")

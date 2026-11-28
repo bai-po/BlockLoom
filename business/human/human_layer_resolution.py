@@ -18,7 +18,7 @@ from ...core.runtime import ensure_mutation_allowed
 from ...util import drivers
 from ...util.animation import action_fcurves
 from ...util.ownership import require_owned
-from .human_source import layer_declaration
+from .human_source import layer_declaration, profile
 from .human_state import SOURCE_NAME
 
 RECORD = "oxal_mc_studio_human_layer_resolution"
@@ -196,7 +196,8 @@ def _tree_contract_matches(tree, expected):
 
 
 def _validate(root, obj, source, row, proof):
-    if row.get("source_tree_contract") and not _tree_contract_matches(source.node_group, row["source_tree_contract"]):
+    expected = profile(root).layer_tree_contract or row.get("source_tree_contract")
+    if expected and not _tree_contract_matches(source.node_group, expected):
         raise ValueError("人模原生二层节点已被修改，未覆盖：" + obj.name)
     record = _record(obj)
     if record is None:

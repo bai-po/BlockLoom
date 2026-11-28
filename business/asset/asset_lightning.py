@@ -164,10 +164,10 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
     start = options.get("trigger_frame", scene.frame_current)
     if isinstance(start, bool) or not isinstance(start, (int, float)) or not math.isfinite(start):
         raise ValueError("雷电触发帧无效")
-    fields = (("显示", True, 0, 1), ("触发帧", float(start), -1048574, 1048574),
-              ("高度", 128.0, 0.01, 4096), ("宽度倍率", 1.0, 0.001, 100),
-              ("时间倍率", 1.0, 0.001, 100), ("亮度", 1.0, 0, 100))
+    fields = (("触发", True, 0, 1), ("高度", 128.0, 0.01, 4096),
+              ("宽度倍率", 1.0, 0.001, 100), ("时间倍率", 1.0, 0.001, 100), ("亮度", 1.0, 0, 100))
     for key, value, minimum, maximum in fields:
+        register_control(root, key, "雷电控制_" + key, key, minimum, maximum, value)
         _property(root, key, value, minimum, maximum)
     root["随机种子"] = seed
     root["oxal_mc_studio_effect_fields"] = json.dumps([field[0] for field in fields], ensure_ascii=False)
@@ -183,12 +183,19 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
         for axis, key, expression in ((0, "宽度倍率", "max(v,0)"), (1, "宽度倍率", "max(v,0)"),
                                       (2, "高度", "max(v,0)/128")):
             driver(obj, "scale", expression, root, key, axis)
-        expression = f"not(show and {first}<=((frame-start)*base/max(fps,1)*20/max(speed,.001))<{end})"
+        ticks = f"((frame-({float(start)!r}))*base/max(fps,1)*20/max(speed,.001))"
+        if options.get("_channeling_strike"):
+            phase = ticks
+        else:
+            period = timeline[-1][1]
+            phase = f"({ticks}-floor({ticks}/{period})*{period})"
+            if number + 1 < len(timeline):
+                end = timeline[number + 1][0]
+        expression = f"show<.5 or {phase}<{first} or {phase}>={end}"
         for path in ("hide_render", "hide_viewport"):
             curve = driver(obj, path, expression)
-            _variables(curve, (("show", root, '["显示"]'), ("start", root, '["触发帧"]'),
-                               ("speed", root, '["时间倍率"]'), ("base", scene, "render.fps_base"),
-                               ("fps", scene, "render.fps")))
+            _variables(curve, (("show", root, '["触发"]'), ("speed", root, '["时间倍率"]'),
+                               ("base", scene, "render.fps_base"), ("fps", scene, "render.fps")))
     root["oxal_mc_studio_lightning_intervals"] = json.dumps(timeline)
     return True
 
@@ -209,7 +216,7 @@ def emit(scene, source_root, options):
     if "position" not in options or "trigger_frame" not in options:
         raise ValueError("引雷请求缺少点击时位置或触发帧")
     result = assets.import_asset(scene, {**options, "identifier": IDENTIFIER, "special": True,
-                                        "destination": "CURSOR"})
+                                        "destination": "CURSOR", "_channeling_strike": True})
     # The original rail remains editable; creation is an explicit action.
     rig = source_root if source_root.type == "ARMATURE" else source_root.get("oxal_mc_studio_control_rig")
     bone = rig.pose.bones.get("控制 · 引雷") if rig else None

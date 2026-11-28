@@ -11,7 +11,7 @@ from . import asset_catalog as catalog
 from .asset_geometry import ORIGINAL_IMAGE, ORIGINAL_PATH, TEXTURE_KEY, driver
 
 
-def billboard(transaction,obj, *, point_at_camera=False, plane_rotation=math.pi/2):
+def billboard(transaction,obj, *, point_at_camera=False, plane_rotation: float | tuple[float, ...]=math.pi/2, upright=False):
     """Resolve the active render camera in native object-relative coordinates."""
     tree=transaction.track(bpy.data.node_groups.new("投射物 · 原生镜头朝向","GeometryNodeTree"))
     tree.interface.new_socket(name="Geometry",in_out="INPUT",socket_type="NodeSocketGeometry")
@@ -22,7 +22,22 @@ def billboard(transaction,obj, *, point_at_camera=False, plane_rotation=math.pi/
     camera=tree.nodes.new("GeometryNodeObjectInfo");camera.transform_space="RELATIVE"
     tree.links.new(active.outputs[0],camera.inputs["Object"])
     orient=tree.nodes.new("ShaderNodeVectorRotate");orient.rotation_type="EULER_XYZ"
-    if point_at_camera:
+    if upright:
+        # The sprite faces local -Y. Only yaw it toward the camera so its vertical axis stays upright.
+        axes = tree.nodes.new("ShaderNodeSeparateXYZ")
+        tree.links.new(camera.outputs["Location"], axes.inputs[0])
+        negative_y = tree.nodes.new("ShaderNodeMath")
+        negative_y.operation = "MULTIPLY"
+        negative_y.inputs[1].default_value = -1
+        tree.links.new(axes.outputs["Y"], negative_y.inputs[0])
+        yaw = tree.nodes.new("ShaderNodeMath")
+        yaw.operation = "ARCTAN2"
+        tree.links.new(axes.outputs["X"], yaw.inputs[0])
+        tree.links.new(negative_y.outputs[0], yaw.inputs[1])
+        orient.rotation_type = "Z_AXIS"
+        tree.links.new(yaw.outputs[0], orient.inputs["Angle"])
+        tree.links.new(position.outputs[0], orient.inputs["Vector"])
+    elif point_at_camera:
         direction=tree.nodes.new("ShaderNodeVectorMath");direction.operation="SCALE"
         tree.links.new(camera.outputs["Location"],direction.inputs[0]);direction.inputs[3].default_value=-1
         aim=tree.nodes.new("FunctionNodeAlignEulerToVector");aim.axis="Y"
@@ -39,7 +54,7 @@ def billboard(transaction,obj, *, point_at_camera=False, plane_rotation=math.pi/
         tree.links.new(position.outputs[0],orient.inputs["Vector"]);tree.links.new(roll.outputs[0],orient.inputs["Rotation"])
     else:
         plane=tree.nodes.new("ShaderNodeVectorRotate");plane.rotation_type="EULER_XYZ"
-        plane.inputs["Rotation"].default_value=(plane_rotation,0,0)
+        plane.inputs["Rotation"].default_value=plane_rotation if isinstance(plane_rotation, tuple) else (plane_rotation,0,0)
         tree.links.new(position.outputs[0],plane.inputs["Vector"])
         tree.links.new(plane.outputs[0],orient.inputs["Vector"])
         tree.links.new(camera.outputs["Rotation"],orient.inputs["Rotation"])

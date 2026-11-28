@@ -42,7 +42,18 @@ class Entry:
 WALL_ITEMS={"wall_torch":"torch","soul_wall_torch":"soul_torch","copper_wall_torch":"copper_torch","redstone_wall_torch":"redstone_torch"}
 
 
+PORTALS = {"blockloom:end_portal_block": "末地传送门方块", "blockloom:end_portal": "末地传送门（完整）",
+           "blockloom:nether_portal_block": "下界传送门方块", "blockloom:nether_portal": "下界传送门（黑曜石框架）"}
+
+
+OMINOUS_BANNER = "blockloom:ominous_banner"
+BANNER_PATTERNS = ('border', 'bricks', 'circle', 'creeper', 'cross', 'curly_border', 'diagonal_left', 'diagonal_right', 'diagonal_up_left', 'diagonal_up_right', 'flow', 'flower', 'globe', 'gradient', 'gradient_up', 'guster', 'half_horizontal', 'half_horizontal_bottom', 'half_vertical', 'half_vertical_right', 'mojang', 'piglin', 'rhombus', 'skull', 'small_stripes', 'square_bottom_left', 'square_bottom_right', 'square_top_left', 'square_top_right', 'straight_cross', 'stripe_bottom', 'stripe_center', 'stripe_downleft', 'stripe_downright', 'stripe_left', 'stripe_middle', 'stripe_right', 'stripe_top', 'triangle_bottom', 'triangle_top', 'triangles_bottom', 'triangles_top')
+BANNER_DYES = ('white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black')
+
+
 def item_identifier(identifier: str) -> str:
+    if identifier == OMINOUS_BANNER:
+        return "minecraft:white_banner"
     namespace,short=identifier.split(":",1) if ":" in identifier else ("minecraft",identifier)
     return namespace+":"+WALL_ITEMS.get(short,short)
 
@@ -71,6 +82,10 @@ def entries() -> tuple[Entry, ...]:
         found.append(Entry("minecraft:"+short,language.get("block.minecraft."+short,short),("functional_blocks",)))
     for short,item in WALL_ITEMS.items():
         found.append(Entry("minecraft:"+short,language.get("block.minecraft."+item,item)+"（墙面）",("functional_blocks",)))
+    found.append(Entry("blockloom:mining_block", "透明挖掘裂纹（叠加层）", ("functional_blocks", "building_blocks")))
+    found.append(Entry(OMINOUS_BANNER, "不祥旗帜", ("colored_blocks", "functional_blocks")))
+    for kind, label in PORTALS.items():
+        found.append(Entry(kind, label, ("functional_blocks",)))
     effect_path = ROOT/"effect_catalog.json"
     if effect_path.is_file():
         for item in read(effect_path).get("entries",[]):
@@ -78,12 +93,16 @@ def entries() -> tuple[Entry, ...]:
     return tuple(found)
 
 
-def filtered(search: str = "", category: str = "ALL") -> tuple[Entry, ...]:
+def filtered(search: str = "", category: str = "ALL", *, particles=False) -> tuple[Entry, ...]:
     needle = search.casefold().strip()
+    originals = read(ROOT / "effect_catalog.json").get("original_items", ()) if particles else ()
     return tuple(
         entry
         for entry in entries()
-        if (needle or category == "ALL" or category in entry.categories)
+        if (entry.identifier.startswith("oxal:") == particles or entry.identifier.removeprefix("minecraft:") in originals)
+        and (needle or category == "ALL" or category in entry.categories
+               or (category == "original" and entry.identifier.startswith("minecraft:"))
+               or (category == "emitter" and (entry.identifier.startswith(("oxal:v14_", "oxal:java_")) or entry.identifier == "oxal:spores")))
         and (
             not needle or needle in entry.label.casefold() or needle in entry.identifier
         )
@@ -110,6 +129,10 @@ def model(identifier: str, stack: tuple[str, ...] = ()) -> dict:
 
 
 def texture(key: str | dict, textures: dict) -> str:
+    return texture_slot(key, textures)[0]
+
+
+def texture_slot(key: str | dict, textures: dict) -> tuple[str, str]:
     if isinstance(key, dict):
         key = key.get("sprite", "")
     if not isinstance(key, str) or not key:
@@ -117,16 +140,18 @@ def texture(key: str | dict, textures: dict) -> str:
     if not key.startswith("#") and key in textures:
         key = "#" + key
     visited = set()
+    slot = ""
     while key.startswith("#"):
         if key in visited or key[1:] not in textures:
             raise ValueError("贴图引用无效或循环：" + key)
         visited.add(key)
-        key = textures[key[1:]]
+        slot = key[1:]
+        key = textures[slot]
         if isinstance(key, dict):
             key = key.get("sprite", "")
         if not isinstance(key, str) or not key:
             raise ValueError("贴图引用缺少 sprite 标识")
-    return key if ":" in key else "minecraft:" + key
+    return (key if ":" in key else "minecraft:" + key), slot
 
 
 def item_nodes(node: dict, *, context="fixed", selection=0, state=None):
@@ -214,6 +239,8 @@ def _item_nodes(
 
 @lru_cache(maxsize=4096)
 def schema(identifier: str) -> dict[str, tuple[str, ...]]:
+    if identifier == OMINOUS_BANNER:
+        return schema("minecraft:white_banner")
     path = resource(identifier, "blockstates")
     data = read(path) if path.is_file() else {}
     values: dict[str, set[str]] = {}
@@ -279,7 +306,14 @@ def schema(identifier: str) -> dict[str, tuple[str, ...]]:
     item_path=resource(identifier,"items")
     if item_path.is_file():
         item_properties(read(item_path))
-    return {key: tuple(sorted(options)) for key, options in values.items()}
+    result = {key: tuple(sorted(options)) for key, options in values.items()}
+    if short.endswith("_banner"):
+        result.update(banner_mode=("custom", "ominous"), banner_base=BANNER_DYES,
+                      banner_layers=tuple(str(i) for i in range(7)))
+        for i in range(1, 7):
+            result[f"banner_pattern_{i}"] = BANNER_PATTERNS
+            result[f"banner_dye_{i}"] = BANNER_DYES
+    return result
 
 
 def _matches(condition: dict, state: dict) -> bool:
@@ -298,6 +332,8 @@ def _matches(condition: dict, state: dict) -> bool:
 @lru_cache(maxsize=4096)
 def shape_schema(identifier: str) -> dict:
     """Immutable choice labels prepared only by an explicit catalog request."""
+    if identifier == OMINOUS_BANNER:
+        return shape_schema("minecraft:white_banner")
     path = resource(identifier, "blockstates")
     data = read(path) if path.is_file() else {}
     groups = []
@@ -344,6 +380,10 @@ def shape_items(specification: dict, state: dict) -> tuple[tuple[str, str, str, 
     return tuple(result)
 
 
+def is_button(identifier):
+    return identifier.startswith("minecraft:") and identifier.endswith("_button")
+
+
 def default_state(identifier: str, options=None) -> dict:
     options = schema(identifier) if options is None else options
     preferred = {
@@ -358,6 +398,7 @@ def default_state(identifier: str, options=None) -> dict:
         "age": "0",
         "level": "0",
         "delay": "1",
+        "sculk_sensor_phase": "inactive",
         "layers": "1",
         "candles": "1",
         "eggs": "1",
@@ -365,6 +406,15 @@ def default_state(identifier: str, options=None) -> dict:
         "distance": "7",
         "copper_golem_pose": "standing",
     }
+    if is_button(identifier):
+        preferred["face"] = "floor"
+    if "banner_mode" in options:
+        preferred["banner_mode"] = "ominous" if identifier == OMINOUS_BANNER else "custom"
+        preferred["banner_base"] = item_identifier(identifier).split(":")[-1].removesuffix("_banner")
+        preferred["banner_layers"] = "0"
+        for i in range(1, 7):
+            preferred[f"banner_pattern_{i}"] = "stripe_bottom"
+            preferred[f"banner_dye_{i}"] = "black"
     result = {}
     for key, values in options.items():
         requested = preferred.get(key, "false")
@@ -390,6 +440,10 @@ def plan(
     """Return model descriptors and normalized state, with no Blender side effects."""
     if not isinstance(identifier, str) or not identifier:
         raise ValueError("请选择资产")
+    if identifier in PORTALS:
+        return plan("minecraft:end_portal_frame" if ":end_" in identifier else "minecraft:obsidian", context=context)
+    if identifier == "blockloom:mining_block":
+        return plan("minecraft:stone", context=context)
     options = schema(identifier)
     normalized = default_state(identifier, options)
     for key, value in (state or {}).items():

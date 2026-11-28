@@ -1,6 +1,8 @@
 """Explicit, transactional model-part replacement; never evaluated during playback."""
 
 import json
+import math
+from collections.abc import Sequence
 from contextlib import ExitStack, contextmanager
 from typing import Any, cast
 
@@ -21,6 +23,9 @@ from ...util.ownership import (
 from ...util.resources import INSTANCE, AppendTransaction, live_ids, resolve_view_layer
 from . import human_back as back
 from .human_state import ARMS, LEGS, OWNER, SOURCE_NAME, key, path, refresh_limits
+from .native_ankle import ANKLE_CAGES, ANKLE_MODIFIERS
+
+_LEG_LATTICES = {"R腿晶格", "L腿晶格"} | ANKLE_CAGES
 
 WING_BONES = ("鞘翅开合·轨道", "wing.L", "up.L", "down.L", "bottom.L", "wing.R", "up.R", "down.R", "bottom.R", "鞘翅展开")
 POSE_MEMORY = "oxal_human_elytra_pose"
@@ -308,7 +313,7 @@ def _unused_leg_lattices(root, retiring, *, proof=()):
     """Retire only source leg lattices whose last actual consumers retire here."""
     candidates = {target for obj in retiring for target in
                   (obj.parent, *(getattr(modifier, "object", None) for modifier in obj.modifiers))
-                  if target is not None and target.type == "LATTICE" and _name(target) in {"R腿晶格", "L腿晶格"}}
+                  if target is not None and target.type == "LATTICE" and _name(target) in _LEG_LATTICES}
     if not candidates:
         return set()
     existing = candidates - set(proof)
@@ -339,7 +344,7 @@ def _check_leg_users(root, members, outgoing):
 
 def _legacy_leg_dependencies(root, outgoing):
     """Known source objects retained unlinked by earlier armor appends."""
-    names = {"R腿二层", "L腿二层", "R腿-官方二层", "L腿-官方二层", "R腿晶格", "L腿晶格"}
+    names = {"R腿二层", "L腿二层", "R腿-官方二层", "L腿-官方二层"} | _LEG_LATTICES
     attached = set(root.all_objects)
     candidates = {item for item in owned_ids(root) if isinstance(item, bpy.types.Object)
                   and item not in attached and item.type in {"MESH", "LATTICE"} and _name(item) in names}
@@ -371,16 +376,28 @@ def _leg_graph(tree, seen=frozenset()):
 def _leg_driver_matches(actual, expected, prepared, layer_prefixes):
     if actual == expected:
         return True
+    if not prepared or not (actual["path"] in {"hide_viewport", "hide_render"}
+                            or actual["path"].startswith(layer_prefixes)) or actual["path"] != expected["path"]:
+        return False
+    # Blender localizes the default F-Modifier label when creating the driver.
+    labels = {"Generator", "生成器", bpy.app.translations.pgettext_data("Generator")}
+    def canonical(curve):
+        mods = curve["modifiers"]
+        if len(mods) != 1 or mods[0]["type"] != "GENERATOR" or mods[0]["properties"].get("name") not in labels:
+            return curve
+        mod = {**mods[0], "properties": {**mods[0]["properties"], "name": "Generator"}}
+        return {**curve, "modifiers": type(mods)((mod,))}
+    actual, expected = canonical(actual), canonical(expected)
+    if actual == expected:
+        return True
     # _prepare_controls recreates body visibility and second-layer socket /
     # visibility drivers. Blender 4.5 gave driver_add() a y=x Generator; 5.x gives
     # it two identity keys instead. All user-authored driver fields still
     # have to match the freshly prepared source, including its variable IDs.
-    if (not prepared or not (actual["path"] in {"hide_viewport", "hide_render"}
-                             or actual["path"].startswith(layer_prefixes))
-            or actual["path"] != expected["path"] or actual["keys"] or actual["samples"]
+    if (actual["keys"] or actual["samples"]
             or actual["properties"]["extrapolation"] != "CONSTANT"
             or expected["properties"]["extrapolation"] != "LINEAR" or expected["modifiers"]
-            or [p["co"] for p in expected["keys"]] != [[0., 0.], [1., 1.]]):
+            or [tuple(p["co"]) for p in expected["keys"]] != [(0., 0.), (1., 1.)]):
         return False
     generator = {
         "name": "Generator", "show_expanded": True, "active": True, "mute": False,
@@ -388,10 +405,14 @@ def _leg_driver_matches(actual, expected, prepared, layer_prefixes):
         "blend_in": 0., "blend_out": 0., "use_influence": False, "influence": 1.,
         "mode": "POLYNOMIAL", "poly_order": 1, "coefficients": [0., 1.], "use_additive": False,
     }
-    if actual["modifiers"] != [{"type": "GENERATOR", "properties": generator}]:
+    mods = actual["modifiers"]
+    if len(mods) != 1 or mods[0]["type"] != "GENERATOR":
+        return False
+    props = mods[0]["properties"]
+    if {**props, "coefficients": list(props.get("coefficients", ()))} != generator:
         return False
     return {**actual, "properties": {**actual["properties"], "extrapolation": "LINEAR"},
-            "keys": expected["keys"], "modifiers": []} == expected
+            "keys": expected["keys"], "modifiers": expected["modifiers"]} == expected
 
 
 def _validate_body_legs(root, members, references, graphs, prepare, rig, skin, lattice_references=None, raw_members=()):
@@ -419,7 +440,7 @@ def _validate_body_legs(root, members, references, graphs, prepare, rig, skin, l
     def curves(obj, excluded="") -> list[dict[str, Any]]:
         from ..outline.outline_native import generated_driver_paths
 
-        outlines = generated_driver_paths(root, obj)
+        outlines = generated_driver_paths(root, obj) if isinstance(obj, bpy.types.Object) else ()
         snapshot = drivers.capture(obj)
         result = [curve for curve in snapshot["curves"]
                   if (not excluded or not curve["path"].startswith(excluded)) and curve["path"] not in outlines]
@@ -453,11 +474,41 @@ def _validate_body_legs(root, members, references, graphs, prepare, rig, skin, l
                                 and input_path(modifier, socket.identifier) not in animated}
         return result
 
+    def _values_close(left: Any, right: Any) -> bool:
+        if type(left) is bool or type(right) is bool:
+            return type(left) is type(right) and left == right
+        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            return math.isclose(float(left), float(right), rel_tol=1e-5, abs_tol=1e-5)
+        if isinstance(left, dict) and isinstance(right, dict):
+            return left.keys() == right.keys() and all(_values_close(left[k], right[k]) for k in left)
+        if isinstance(left, (tuple, list)) and isinstance(right, (tuple, list)):
+            return len(left) == len(right) and all(_values_close(a, b) for a, b in zip(left, right))
+        if hasattr(left, "__len__") and hasattr(right, "__len__") and not isinstance(left, (str, bytes)):
+            try:
+                lhs, rhs = cast(Sequence[object], left), cast(Sequence[object], right)
+                return len(lhs) == len(rhs) and all(_values_close(a, b) for a, b in zip(lhs, rhs))
+            except TypeError:
+                pass
+        return left == right
+
     for obj in members:
         reference = aliases.get(obj)
         if reference is None or obj.type != "MESH" or reference.type != "MESH":
             raise ValueError("腿部网格来源不明，未替换：" + obj.name)
         require_owned(root, (obj, obj.data))
+        from ..outline.outline_native import base_slots
+
+        slots = tuple(slot for _, slot in base_slots(root, obj))
+        require_owned(root, (slot.material for slot in slots if slot.material is not None))
+        if (len(slots) != len(reference.material_slots)
+                or any(slot.link != template.link or slot.material != template.material
+                       for slot, template in zip(slots, reference.material_slots, strict=True))):
+            raise ValueError("腿部材质绑定含用户修改，未覆盖：" + obj.name)
+        if obj.get("blockloom_segmented_mesh"):
+            # Static segmented-block limb replaced mesh/modifiers cleanly on switch.
+            if obj.data.shape_keys or obj.data.animation_data:
+                raise ValueError("腿部网格、UV或权重含用户修改，未替换：" + obj.name)
+            continue
         record = layer._record(obj)
         source = layer._source(obj)
         generated = None
@@ -469,19 +520,16 @@ def _validate_body_legs(root, members, references, graphs, prepare, rig, skin, l
         if (obj.data.shape_keys or obj.data.animation_data
                 or layer.fingerprint(obj, exclude=record.get("attributes", {}) if record else ()) != layer.fingerprint(reference)):
             raise ValueError("腿部网格、UV或权重含用户修改，未替换：" + obj.name)
-        from ..outline.outline_native import base_slots
-
-        slots = tuple(slot for _, slot in base_slots(root, obj))
-        require_owned(root, (slot.material for slot in slots if slot.material is not None))
-        if (len(slots) != len(reference.material_slots)
-                or any(slot.link != template.link or slot.material != template.material
-                       for slot, template in zip(slots, reference.material_slots, strict=True))):
-            raise ValueError("腿部材质绑定含用户修改，未覆盖：" + obj.name)
         from .human_outline import generated_modifiers as outline_modifiers
 
         outlines = outline_modifiers(root, obj)
         actual_modifiers = tuple(modifier for modifier in obj.modifiers if modifier != generated and modifier not in outlines)
         expected_modifiers = tuple(reference.modifiers)
+        # A43–A46 used the knee cage by itself. Check against that modifier
+        # stack before retiring it. The incoming parts keep the current stack.
+        if any(m.type == "LATTICE" and m.object in lattice_references
+               and m.object.get("blockloom_ice_cube_knee") in (1, 2, 3, 4) for m in actual_modifiers):
+            expected_modifiers = tuple(m for m in expected_modifiers if m.name not in ANKLE_MODIFIERS)
         if [(m.name, m.type) for m in actual_modifiers] != [(m.name, m.type) for m in expected_modifiers]:
             raise ValueError("腿部修改器含用户修改，未替换：" + obj.name)
         for modifier, expected in zip(actual_modifiers, expected_modifiers, strict=True):
@@ -510,7 +558,7 @@ def _validate_body_legs(root, members, references, graphs, prepare, rig, skin, l
                 raise ValueError("腿部包含未知驱动，未替换：" + obj.name)
             animated = {curve["path"] for curve in actual}
             for modifier, template in zip(actual_modifiers, expected_modifiers, strict=True):
-                if settings(modifier, animated) != settings(template, animated):
+                if not _values_close(settings(modifier, animated), settings(template, animated)):
                     raise ValueError("腿部修改器参数含用户修改，未替换：" + obj.name)
             if (aliases.get(obj.parent, obj.parent) != aliases.get(reference.parent, reference.parent) or obj.parent_type != reference.parent_type
                     or obj.parent_bone != reference.parent_bone or obj.constraints
@@ -525,12 +573,15 @@ def _validate_body_legs(root, members, references, graphs, prepare, rig, skin, l
 
         require_owned(root, (obj, obj.data))
         def lattice(value):
+            driven = {curve["path"] for curve in curves(value)}
             return (value.points_u, value.points_v, value.points_w, value.interpolation_type_u,
-                    value.interpolation_type_v, value.interpolation_type_w, value.use_outside,
+                    value.interpolation_type_v, None if "interpolation_type_w" in driven else value.interpolation_type_w,
+                    value.use_outside,
                     [tuple(point.co_deform) for point in value.points])
         if (lattice(obj.data) != lattice(reference.data)
                 or _shape_key_contract(obj.data.shape_keys, root=root) != _shape_key_contract(reference.data.shape_keys)
-                or obj.data.animation_data
+                or obj.data.animation_data and (obj.data.animation_data.action or obj.data.animation_data.nla_tracks)
+                or curves(obj.data) != curves(reference.data)
                 or curves(obj) != curves(reference)
                 or [(m.name, m.type) for m in obj.modifiers] != [(m.name, m.type) for m in reference.modifiers]
                 or obj.parent != reference.parent or obj.parent_type != reference.parent_type or obj.parent_bone != reference.parent_bone
@@ -538,9 +589,15 @@ def _validate_body_legs(root, members, references, graphs, prepare, rig, skin, l
                 or not close(obj.matrix_parent_inverse, reference.matrix_parent_inverse)):
             raise ValueError("腿部晶格含用户修改，未退役：" + obj.name)
         animated = {curve["path"] for curve in curves(obj)}
-        if any(settings(modifier, animated) != settings(template, animated)
-               for modifier, template in zip(obj.modifiers, reference.modifiers, strict=True)):
-            raise ValueError("腿部晶格修改器含用户修改，未退役：" + obj.name)
+        for modifier, template in zip(obj.modifiers, reference.modifiers, strict=True):
+            actual, expected = settings(modifier, animated), settings(template, animated)
+            if modifier.type == "HOOK" and (
+                not close(actual.pop("matrix_inverse"), expected.pop("matrix_inverse"))
+                or tuple(modifier.vertex_indices) != tuple(template.vertex_indices)
+            ):
+                raise ValueError("腿部晶格钩挂绑定含用户修改，未退役：" + obj.name)
+            if not _values_close(actual, expected):
+                raise ValueError("腿部晶格修改器含用户修改，未退役：" + obj.name)
 
 
 def prune_initial(root, rig, transaction, arm_mode, leg_mode):
@@ -600,6 +657,7 @@ def replace(root, rig, values, asset_path, prepare):
         capture_materials,
         current_variant,
         initialize_geometry,
+        model_uses_leg_plates,
         part_of,
         restore_features,
         source_identity,
@@ -718,6 +776,9 @@ def replace(root, rig, values, asset_path, prepare):
         transaction = stack.enter_context(AppendTransaction(asset_path))
         staged: Any = transaction.append_collection(root_name(root)) if arms_changed or legs_changed or not is242 else None
         source_rig = next(o for o in staged.all_objects if o.type == "ARMATURE" and not back.is_back_rig(o)) if staged else rig
+        if (arms_changed or legs_changed) and "blockloom_limb_style" in rig:
+            from ..asset.limb_styles import ensure as ensure_limb_styles
+            ensure_limb_styles(source_rig, objects=staged.all_objects, track=transaction.track)
         back_transaction = None
         back_staged: Any = staged
         back_source_rig = source_rig
@@ -762,12 +823,12 @@ def replace(root, rig, values, asset_path, prepare):
                 if obj.type != "LATTICE":
                     continue
                 name = _name(obj)
-                while name not in {"R腿晶格", "L腿晶格"}:
+                while name not in _LEG_LATTICES:
                     prefix, separator, suffix = name.rpartition(".")
                     if not separator or not suffix.isdigit():
                         break
                     name = prefix
-                if name in {"R腿晶格", "L腿晶格"}:
+                if name in _LEG_LATTICES:
                     obj[SOURCE_NAME] = name
                     source_lattices[name] = obj
         armor_transaction, armor_staged = None, None
@@ -928,7 +989,7 @@ def replace(root, rig, values, asset_path, prepare):
                     if record is not None:
                         _restore_materials(obj, record)
                     armor_records[obj] = record
-                    initialize_geometry(obj)
+                    initialize_geometry(obj, leg_rig=rig if model_uses_leg_plates(root) else None)
         if skin:
             for obj in incoming:
                 for modifier in obj.modifiers:
@@ -1126,5 +1187,8 @@ def replace(root, rig, values, asset_path, prepare):
             rig.update_tag()
             raise
         features.cleanup()
+    if (arms_changed or legs_changed) and int(rig.get("blockloom_limb_style", 0)) == 2:
+        from ..asset.segmented_limbs import apply_human_style
+        apply_human_style(bpy.context.scene, root, rig, 2)
     rig.update_tag()
     return True

@@ -65,6 +65,7 @@ _DISPLAY_SLOTS = (("1", "槽 1", "", 0), ("2", "槽 2", "", 1), ("3", "槽 3", "
 _STATE_LABELS = {
     "copper_golem_pose":"雕像姿势",
     "facing": "朝向",
+    "face": "安装面",
     "axis": "轴向",
     "waterlogged": "含水",
     "powered": "充能",
@@ -85,7 +86,13 @@ _STATE_LABELS = {
     "up": "上侧",
     "down": "下侧",
 }
+_STATE_LABELS.update(banner_mode="旗面样式", banner_base="旗底颜色", banner_layers="图层数")
+for _i in range(1, 7):
+    _STATE_LABELS[f"banner_pattern_{_i}"] = f"第 {_i} 层图案"
+    _STATE_LABELS[f"banner_dye_{_i}"] = f"第 {_i} 层颜色"
+_BANNER_LABELS = {'white': '白色', 'orange': '橙色', 'magenta': '品红色', 'light_blue': '淡蓝色', 'yellow': '黄色', 'lime': '黄绿色', 'pink': '粉红色', 'gray': '灰色', 'light_gray': '淡灰色', 'cyan': '青色', 'purple': '紫色', 'blue': '蓝色', 'brown': '棕色', 'green': '绿色', 'red': '红色', 'black': '黑色', 'border': '方框边', 'bricks': '砖纹', 'circle': '圆形', 'creeper': '苦力怕盾徽', 'cross': '斜十字', 'curly_border': '波纹边', 'diagonal_left': '右上三角', 'diagonal_right': '左上三角', 'diagonal_up_left': '右下三角', 'diagonal_up_right': '左下三角', 'flow': '涡流', 'flower': '花朵盾徽', 'globe': '地球', 'gradient': '自上渐淡', 'gradient_up': '自下渐淡', 'guster': '旋风', 'half_horizontal': '上半方形', 'half_horizontal_bottom': '下半方形', 'half_vertical': '右半方形', 'half_vertical_right': '左半方形', 'mojang': 'Mojang徽标', 'piglin': '猪鼻', 'rhombus': '菱形', 'skull': '头颅盾徽', 'small_stripes': '竖条纹', 'square_bottom_left': '右底方', 'square_bottom_right': '左底方', 'square_top_left': '右顶方', 'square_top_right': '左顶方', 'straight_cross': '正十字', 'stripe_bottom': '底横条', 'stripe_center': '中竖条', 'stripe_downleft': '左斜条', 'stripe_downright': '右斜条', 'stripe_left': '右竖条', 'stripe_middle': '中横条', 'stripe_right': '左竖条', 'stripe_top': '顶横条', 'triangle_bottom': '底三角', 'triangle_top': '顶三角', 'triangles_bottom': '底波纹', 'triangles_top': '顶波纹'}
 _VALUE_LABELS = {
+    "custom": "自定义", "ominous": "不祥旗帜", "wall": "挂墙", "floor": "落地", "ceiling": "天花板",
     "standing":"站立", "sitting":"坐姿", "running":"奔跑", "star":"星形",
     "true": "开",
     "false": "关",
@@ -133,16 +140,55 @@ class OXALMCSTUDIO_PG_asset_row(PropertyGroup):
     schema_json: StringProperty(default="{}")
     defaults_json: StringProperty(default="{}")
     shape_schema_json: StringProperty(default="{}")
+    mining_supported: BoolProperty(default=False)
 
 
 def variant_items(self, context):
     return _enum_cache.get(self.options_key, (("", "无", ""),))
 
 
+def _submit_variant_edit(state, context):
+    if context is None or context.window_manager is None or not state.variant_instance:
+        return
+    active = root_of(context.object)
+    if active is None or active.get(INSTANCE) != state.variant_instance:
+        return
+    operation = cast(Any, bpy.ops).oxal_mc_studio.asset_action
+    if operation.poll():
+        operation("EXEC_DEFAULT", action="REBUILD")
+
+
+def variant_changed(self, context):
+    if context is not None and context.window_manager is not None:
+        state = getattr(context.window_manager, STATE_PROPERTY)
+        if any(row.as_pointer() == self.as_pointer() for row in state.variants):
+            _submit_variant_edit(state, context)
+
+
+def variant_layout_changed(self, context):
+    _submit_variant_edit(self, context)
+
+
+def mining_cracks_changed(self, context):
+    if not self.mining_cracks or context is None or context.window_manager is None:
+        return
+    if not 0 <= self.index < len(self.rows):
+        return
+    root = root_of(context.object)
+    from ..business.asset import asset_mining
+
+    if (root is None or root.get(IDENTIFIER) != self.rows[self.index].identifier
+            or root.get(asset_mining.MARK) or not asset_mining.supports_instance(root)):
+        return
+    operation = cast(Any, bpy.ops).oxal_mc_studio.asset_action
+    if operation.poll():
+        operation("EXEC_DEFAULT", action="ADD_MINING")
+
+
 class OXALMCSTUDIO_PG_asset_variant(PropertyGroup):
     key: StringProperty()
     options_key: StringProperty()
-    value: EnumProperty(name="状态", items=variant_items)
+    value: EnumProperty(name="状态", items=variant_items, update=variant_changed)
 
 
 def populate_variants(state, schema, values=None):
@@ -150,7 +196,8 @@ def populate_variants(state, schema, values=None):
     for key, options in schema.items():
         token = key + ":" + "|".join(options)
         _enum_cache[token] = tuple(
-            (value, _VALUE_LABELS.get(value, value), "") for value in options
+            (value, (_BANNER_LABELS.get(value) if key.startswith("banner_") else None)
+             or _VALUE_LABELS.get(value, value), "") for value in options
         )
         row = state.variants.add()
         row.key = key
@@ -167,6 +214,7 @@ def populate_variants(state, schema, values=None):
 
 def selected_changed(self, context):
     self.variant_instance = ""
+    self.variant_identifier = ""
     self.shape_schema_json = "{}"
     self.shape_choice = "0"
     if 0 <= self.index < len(self.rows):
@@ -214,6 +262,21 @@ def publish_shapes(state, specification, value=0):
     choices = shape_choices(state, None)
     selected = str(value)
     state.shape_choice = selected if selected in {row[0] for row in choices} else choices[0][0]
+
+
+def publish_variant_editor(state, result):
+    # A tool result populates the editor; it is not a new user edit.
+    state.variant_instance = ""
+    populate_variants(state, result["variants"], result.get("state", {}))
+    state.shape = result.get("shape", 0)
+    publish_shapes(state, result.get("shape_schema", {}), result.get("shape", 0))
+    state.complete_structure = result.get("complete_structure", True)
+    state.variant_identifier = result.get("variant_identifier", "")
+    if "spawn_entity" in result:
+        state.spawn_entity = result["spawn_entity"]
+    if "potion_key" in result:
+        state.potion_key = result["potion_key"]
+    state.variant_instance = result.get("variant_instance", "")
 
 
 def destination_items(self, context):
@@ -308,9 +371,38 @@ def _open_creature_catalog(state, context):
     state.creature_index = selected_index
 
 
+def _refresh_particle_rows(state, context):
+    from ..business.asset.asset_catalog import filtered
+
+    rows = state.particle_rows
+    selected = rows[state.particle_index].identifier if 0 <= state.particle_index < len(rows) else ""
+    rows.clear()
+    index = 0
+    matches = filtered(state.particle_search, state.particle_category, particles=True)
+    if not state.particle_show_items:
+        matches = [entry for entry in matches if not entry.identifier.startswith("minecraft:")]
+    for entry in sorted(matches, key=lambda entry: entry.identifier.startswith("minecraft:")):
+        row = rows.add()
+        row.identifier, row.label, row.name = entry.identifier, entry.label, entry.label
+        row.icon_id = assets.particle_icon(entry.identifier)
+        if entry.identifier == selected:
+            index = len(rows) - 1
+    state.particle_index = index
+
+
 class OXALMCSTUDIO_PG_assets_ui(PropertyGroup):
     variant_instance: StringProperty(default="",options={"SKIP_SAVE"})
+    variant_identifier: StringProperty(default="", options={"SKIP_SAVE"})
     library_open: BoolProperty(name="原版方块物品", update=library_changed, options={"SKIP_SAVE"})
+    particle_show_items: BoolProperty(name="显示自带粒子的物品", default=False, update=_refresh_particle_rows, options={"SKIP_SAVE"})
+    particle_open: BoolProperty(name="粒子资产", update=_refresh_particle_rows, options={"SKIP_SAVE"})
+    particle_category: EnumProperty(name="分类", items=(("ALL","全部",""),("weather","天气",""),
+                                ("emitter","原生粒子发生器",""), ("original","自带粒子的原版物品",""),
+                                ("equipment","装备效果",""), ("basic","基础",""), ("water","水体",""), ("magic","魔法与药水",""),
+                                ("combat","战斗",""), ("physics","物理",""), ("environment","环境","")), update=_refresh_particle_rows, options={"SKIP_SAVE"})
+    particle_search: StringProperty(name="搜索粒子", update=_refresh_particle_rows, options={"SKIP_SAVE"})
+    particle_rows: CollectionProperty(type=OXALMCSTUDIO_PG_asset_row, options={"SKIP_SAVE"})
+    particle_index: IntProperty(default=0, min=0, options={"SKIP_SAVE"})
     binding_open: BoolProperty(name="展示框 / 木展示架绑定")
     enchant_open: BoolProperty(name="附魔效果")
     image_open: BoolProperty(name="导入图片资产")
@@ -328,13 +420,19 @@ class OXALMCSTUDIO_PG_assets_ui(PropertyGroup):
     pages: IntProperty(default=1, min=1, options={"SKIP_SAVE"})
     total: IntProperty(default=0, min=0, options={"SKIP_SAVE"})
     special: BoolProperty(name="特殊模型", default=True)
+    mining_cracks: BoolProperty(
+        name="添加挖掘裂纹",
+        description="勾选时给已选中的同款方块直接添加裂纹；之后新导入的方块也带裂纹",
+        update=mining_cracks_changed,
+    )
     shape: IntProperty(name="造型编号", min=0)
     shape_schema_json: StringProperty(default="{}", options={"SKIP_SAVE"})
-    shape_choice: EnumProperty(name="世界造型", items=shape_choices, default=0)
+    shape_choice: EnumProperty(name="世界造型", items=shape_choices, default=0, update=variant_layout_changed)
     complete_structure: BoolProperty(
         name="完整结构",
         default=True,
         description="门、床和双格植物导入完整结构；关闭后仅导入所选部分",
+        update=variant_layout_changed,
     )
     destination: EnumProperty(
         name="导入位置",
@@ -362,6 +460,8 @@ class OXALMCSTUDIO_PG_assets_ui(PropertyGroup):
         default="ITEM",
     )
     compositor_open: BoolProperty(name="合成器描边")
+    blockloom_outline_lighting: BoolProperty(name="定向边光", options={"SKIP_SAVE"})
+    blockloom_outline_distance: BoolProperty(name="距离与主体权重", options={"SKIP_SAVE"})
     creature_field: EnumProperty(name="基础功能", items=(
         ("arm_mode", "胳膊", ""), ("leg_mode", "腿", ""),
         ("leg_fixed", "腿部固定", ""), ("foot_fixed", "脚腕固定", "")))
@@ -370,6 +470,8 @@ class OXALMCSTUDIO_PG_assets_ui(PropertyGroup):
     creature_leg_fixed: BoolProperty(name="腿部固定")
     creature_foot_fixed: BoolProperty(name="脚腕固定")
     creature_wrist: character_wrist.property_for_character(creature=True)
+    creature_styles_open: BoolProperty(name="样式与姿态", default=True, options={"SKIP_SAVE"})
+    creature_binding_open: BoolProperty(name="物品绑定", options={"SKIP_SAVE"})
     creature_armor_open: BoolProperty(name="盔甲设置", options={"SKIP_SAVE"})
     creature_armor_target: EnumProperty(name="盔甲部位", items=(
         ("ALL", "全部", ""), ("HEAD", "头盔", ""), ("CHEST", "胸甲", ""),
@@ -416,12 +518,15 @@ def _action(layout, label, action, icon="NONE"):
 
 
 def _section(layout, state, prop):
-    header, body = layout.panel_prop(state, prop)
-    header.label(text=state.bl_rna.properties[prop].name)
-    return body
+    # The same drawer can run inside wm.call_panel, without a sidebar panel block.
+    expanded = getattr(state, prop)
+    row = layout.row()
+    row.alignment = "LEFT"
+    row.prop(state, prop, icon="TRIA_DOWN" if expanded else "TRIA_RIGHT", emboss=False)
+    return layout.column() if expanded else None
 
 
-def draw_compositor(layout, scene):
+def draw_compositor(layout, scene, *, section_state=None):
     from ..business.outline.compositor import (
         outline_color_socket,
         outline_enable_socket,
@@ -469,10 +574,8 @@ def draw_compositor(layout, scene):
                     "按距离衰减", "近处距离", "远处距离", "近处保留描边（%）", "远处保留描边（%）",
                     "环境保留描边（%）", "主体保留描边（%）")),
             ):
-                # Popovers share this draw routine and do not support collapsible panels.
-                if getattr(bpy.context.region, "type", None) == "UI":
-                    header, body = layout.panel(key, default_closed=True)
-                    header.label(text=title)
+                if section_state is not None:
+                    body = _section(layout, section_state, key)
                 else:
                     body = layout.column()
                     body.label(text=title)
@@ -519,7 +622,6 @@ def _draw_outline_exclusion(layout):
 
 
 def draw_creatures(layout, context, *, show_catalog=True):
-    from ..business.asset.creature_parts import option_value
     from ..business.asset.creatures import (
         CREATURE_VERSION,
         RIG,
@@ -555,14 +657,52 @@ def draw_creatures(layout, context, *, show_catalog=True):
             label = "更新所选生物资源" if version == CREATURE_VERSION else "升级所选生物至 v" + CREATURE_VERSION
             _action(layout, label, "CREATURE_UPGRADE", "FILE_REFRESH")
     for old in instances(context.scene):
-        if not old.get("blockloom_parts_version"):
+        if not old.get("blockloom_parts_version") and not old.get("blockloom_native_creature"):
             row = layout.column(align=True)
             row.label(text="旧版实例：" + old.name, icon="INFO")
             button = _action(row, "移除这个旧实例", "CREATURE_REMOVE", "TRASH")
             button.creature_instance = old[INSTANCE]
-    if root is not None and root.get("blockloom_parts_version"):
-        rig = root[RIG]
-        _action(layout, "移除所选生物实例", "CREATURE_REMOVE", "TRASH")
+    if root is None or not (root.get("blockloom_parts_version") or root.get("blockloom_native_creature")):
+        return
+    _action(layout, "移除所选生物实例", "CREATURE_REMOVE", "TRASH")
+    if root.get("blockloom_native_creature"):
+        pose = _action(layout, "进入原生控件姿态模式", "POSE_CONTROLS", "POSE_HLT")
+        pose.creature_instance = root[INSTANCE]
+    rig = root[RIG]
+    styles = _section(layout.box(), state, "creature_styles_open")
+    if styles is not None:
+        _draw_creature_styles(styles, state, root, rig)
+    binding = _section(layout.box(), state, "creature_binding_open")
+    if binding is not None:
+        binding.prop(state, "creature_wrist")
+        binding.label(text="同时选择一个生物和要绑定的物品")
+        row = binding.row(align=True)
+        _action(row, "绑定", "CREATURE_BIND", "CONSTRAINT")
+        _action(row, "解除", "CREATURE_UNBIND", "X")
+
+
+def _draw_creature_styles(layout, state, root, rig):
+    from ..business.asset.creature_parts import ARM_SWITCH, option_value
+    from ..business.asset.limb_styles import STYLE, STYLE_LABELS
+
+    def choices(label):
+        row = layout.split(factor=.32, align=True)
+        row.label(text=label)
+        return row.row(align=True)
+
+    if root.get("blockloom_native_creature"):
+        if "blockloom_official" in rig:
+            row = choices("腿")
+            for enabled, title in ((False, "常规弯曲"), (True, "官方动画")):
+                button = row.operator("oxal_mc_studio.asset_action", text=title,
+                                      depress=enabled == bool(rig["blockloom_official"]))
+                button.action = "CREATURE_STYLE"
+                button.creature_part = "leg_mode"
+                button.creature_enabled = enabled
+        for name in ("声波起始帧", "声波循环预览", "声波余波格数"):
+            if name in rig:
+                layout.prop(rig, '["' + name + '"]', text=name)
+    if root.get("blockloom_parts_version"):
         from ..business.human.human_compat import LegacyHuman
         from ..business.human.human_compat_controls import _foot_value, _leg_value
 
@@ -572,53 +712,127 @@ def draw_creatures(layout, context, *, show_catalog=True):
         for field, label, values, current in (
             ("arm_mode", "胳膊", ("4格", "3格"), None if arm is None else arm == "SLIM"),
             ("leg_mode", "腿", ("常规弯曲", "官方动画"), None if leg is None else leg == "OFFICIAL"),
+            ("name", "名字", ("关", "开"), option_value(root, rig, "name")),
             ("leg_fixed", "腿部固定", ("关", "开"), _leg_value(target)),
             ("foot_fixed", "脚腕固定", ("关", "开"), _foot_value(target)),
         ):
             if current is None:
                 continue
-            row = layout.row(align=True)
-            row.label(text=label)
+            row = choices(label)
             for enabled, title in enumerate(values):
                 button = row.operator("oxal_mc_studio.asset_action", text=title, depress=bool(enabled) == current)
                 button.action = "CREATURE_STYLE"
                 button.creature_part = field
                 button.creature_enabled = bool(enabled)
-        parts = [("name", "名字")]
-        if rig.get("oxal_humanoid_can_fold"):
-            parts.append(("player_arms", "独立手臂"))
-        for field, label in parts:
-            present = option_value(root, rig, field)
-            if present is None:
-                continue
-            button = _action(layout, ("移除" if present else "添加") + label, "CREATURE_STYLE",
-                             "REMOVE" if present else "ADD")
-            button.creature_part = field
-            button.creature_enabled = not present
-        if rig.get("oxal_humanoid_armor_supported"):
-            armor = layout.column(align=True)
-            armor.prop(state, "creature_armor_open", icon="TRIA_DOWN" if state.creature_armor_open else "TRIA_RIGHT",
-                       emboss=False)
-            if state.creature_armor_open:
-                box = armor.box()
-                box.prop(state, "creature_armor_target")
-                field = "armor_" + state.creature_armor_target
-                targets = ("HEAD", "CHEST", "LEGS", "FEET") if state.creature_armor_target == "ALL" else (state.creature_armor_target,)
-                present_parts = [option_value(root, rig, "armor_" + part) for part in targets]
-                row = box.row(align=True)
-                for adding, title, icon in ((False, "移除所选", "REMOVE"), (True, "添加所选", "ADD")):
-                    col = row.column()
-                    col.enabled = not all(present_parts) if adding else any(present_parts)
-                    button = _action(col, title, "CREATURE_STYLE", icon)
-                    button.creature_part = field
-                    button.creature_enabled = adding
-        if "blockloom_heat" in rig:
-            layout.prop(rig, '["blockloom_heat"]', text="红温", slider=True)
-        layout.prop(state, "creature_wrist")
-        layout.label(text="同时选择一个生物和要绑定的物品")
+        if rig.get("oxal_humanoid_can_fold") and not rig.get(ARM_SWITCH):
+            present = option_value(root, rig, "player_arms")
+            if present is not None:
+                button = _action(layout, ("移除" if present else "添加") + "独立手臂", "CREATURE_STYLE",
+                                 "REMOVE" if present else "ADD")
+                button.creature_part = "player_arms"
+                button.creature_enabled = not present
+    row = choices("四肢弯折")
+    row.context_pointer_set("blockloom_style_rig", rig)
+    for value, label in enumerate(STYLE_LABELS):
+        button = row.operator("oxal_mc_studio.quick_character_action", text=label,
+                              depress=rig.get(STYLE, 0) == value)
+        button.action = "limb_style"
+        button.limb_style = value
+    if "blockloom_heat" in rig:
+        layout.prop(rig, '["blockloom_heat"]', text="红温", slider=True)
+    if root.get("blockloom_parts_version") and rig.get("oxal_humanoid_armor_supported"):
+        armor = _section(layout.box(), state, "creature_armor_open")
+        if armor is not None:
+            armor.prop(state, "creature_armor_target")
+            field = "armor_" + state.creature_armor_target
+            targets = ("HEAD", "CHEST", "LEGS", "FEET") if state.creature_armor_target == "ALL" else (state.creature_armor_target,)
+            present_parts = [option_value(root, rig, "armor_" + part) for part in targets]
+            row = armor.row(align=True)
+            for adding, title, icon in ((False, "移除所选", "REMOVE"), (True, "添加所选", "ADD")):
+                col = row.column()
+                col.enabled = not all(present_parts) if adding else any(present_parts)
+                button = _action(col, title, "CREATURE_STYLE", icon)
+                button.creature_part = field
+                button.creature_enabled = adding
+
+
+def _draw_firework_controls(layout, root):
+    from ..business.asset.asset_projectile_clock import cache_status
+
+    # Root aliases can be driven. Edit the same native pose channel that
+    # viewport handles, keyframes and existing animations already use.
+    specs = json.loads(root.get("oxal_mc_studio_state_controls", "[]"))
+    rails = {spec["property"]: spec.get("bone", "控制 · " + spec["label"]) for spec in specs}
+    for spec in json.loads(root.get("骨骼控件", "[]")):
+        for key in (spec["name"], *spec.get("keys", ())):
+            rails.setdefault(key, spec["bone"])
+    fields = json.loads(root.get("oxal_mc_studio_effect_fields", "[]"))
+    master = root.pose.bones.get("总控制") if root.pose else None
+    drawn = set()
+
+    def field(section, key):
+        if key in drawn:
+            return
+        bone_name = rails.get(key)
+        bone = root.pose.bones.get(bone_name) if root.pose and bone_name else None
+        if bone:
+            asset_rail.draw(section, bone, key)
+        elif master and key in master:
+            section.prop(master, '["' + key + '"]', text=key)
+        elif key in root:
+            section.prop(root, '["' + key + '"]', text=key)
+        drawn.add(key)
+
+    is_item = root.get(IDENTIFIER) == "minecraft:firework_rocket"
+    launch = layout.column(align=True)
+    launch.label(text="发射", icon="ORIENTATION_LOCAL")
+    if is_item:
+        field(launch, "阶段")
+        if root.get("blockloom_firework_order"):
+            launch.label(text="0 隐藏　1 投掷　2 发射")
+            launch.label(text="3 爆炸　4 关闭")
+        else:
+            launch.label(text="0 隐藏　1 投掷　2 爆炸　3 关闭")
+            if root.get("blockloom_firework_launch_schema"):
+                launch.label(text="4 发射（旧阶段顺序）")
+    else:
+        field(launch, "升空高度")
+    emitter = root.get("blockloom_firework_emitter")
+    if isinstance(emitter, bpy.types.Object) and emitter.particle_systems:
+        particle = emitter.particle_systems[0]
+        launch.prop(particle.settings, "frame_start", text="起始帧")
+        launch.prop(particle.settings, "frame_end", text="结束帧")
+        launch.prop(particle.settings, "count", text="发射总数")
+        if is_item and root.get("blockloom_firework_launch_schema") == 4:
+            launch.label(text="修复生成结构可恢复 Blender 原生粒子", icon="INFO")
+        else:
+            launch.label(text="原生粒子：跳帧后无火星时，从缓存起始帧顺播", icon="INFO")
+        if is_item and root.get("blockloom_firework_launch_schema") in {3, 4}:
+            launch.label(text="切到爆炸时停止发射，现有拖尾自然消退")
+    for key in ("发射粒子", "发射拖尾颜色", "发射粒子大小", "发射粒子速度", "发射粒子寿命"):
+        field(launch, key)
+    if root.pose and "发射拖尾方向" in root.pose.bones:
+        launch.prop(root.pose.bones["发射拖尾方向"], "location", text="拖尾目标位置")
+    explosion = layout.column(align=True)
+    explosion.label(text="爆炸", icon="PARTICLES")
+    for key in ("烟花形状", "粒子时长", "范围半径", "粒子大小", "烟花颜色",
+                "烟花使用渐变", "烟花渐变色", "烟花闪烁", "烟花拖尾", "随机种子"):
+        field(explosion, key)
+        if key == "烟花形状" and key in root:
+            from ..business.asset.asset_fireworks import SHAPES
+
+            shape = min(len(SHAPES) - 1, max(0, round(root[key])))
+            explosion.label(text="当前形状 · " + SHAPES[shape])
+    for key in fields:
+        field(explosion, key)
+    if is_item and root.get("oxal_mc_studio_projectile_schema", 0) >= 3:
+        status = cache_status(root)
+        layout.label(text=status["label"], icon="CHECKMARK" if status["is_baked"] else "INFO")
         row = layout.row(align=True)
-        _action(row, "绑定所选物品", "CREATURE_BIND", "CONSTRAINT")
-        _action(row, "解除绑定", "CREATURE_UNBIND", "X")
+        _action(row, "烘焙爆炸缓存", "PROJECTILE_CACHE_BAKE", "REC")
+        _action(row, "清除缓存", "PROJECTILE_CACHE_CLEAR", "X")
+    if root.pose:
+        _action(layout, "进入原生控件姿态模式", "POSE_CONTROLS", "POSE_HLT")
 
 
 def draw(layout, context):
@@ -638,6 +852,8 @@ def draw(layout, context):
             text=status.message, icon="CHECKMARK" if status.succeeded else "ERROR"
         )
     active = root_of(context.object)
+    particle_active = active is not None and active.get(IDENTIFIER, "").startswith("oxal:")
+    firework_item = active is not None and active.get(IDENTIFIER) == "minecraft:firework_rocket" and active.get("oxal_mc_studio_projectile_schema")
     library = _section(layout, state, "library_open")
     if library is not None:
         library.enabled = not assets.endpoint.busy(context.scene.session_uid)
@@ -659,6 +875,11 @@ def draw(layout, context):
         listing,actions = content.column(),content.column(align=True)
         listing.template_list("OXALMCSTUDIO_UL_assets","assets",state,"rows",state,"index",rows=8)
         actions.prop(state,"special",toggle=True)
+        from ..business.asset import asset_mining
+
+        mining = actions.column(align=True)
+        mining.enabled = 0 <= state.index < len(state.rows) and state.rows[state.index].mining_supported
+        mining.prop(state, "mining_cracks", text="添加裂纹", toggle=True)
         from ..business.asset.asset_targets import selected_targets
         current_targets = selected_targets(context)
         for destination,label,icon in (("ORIGIN","原点导入","WORLD"),("CURSOR","游标导入","PIVOT_CURSOR"),("SLOT","物品栏导入","SEQ_SEQUENCER"),("DISPLAY","展示位导入","IMAGE_DATA")):
@@ -680,16 +901,36 @@ def draw(layout, context):
             if "SLOT" in current_targets:
                 row.prop(state,"quantity")
             row.prop(state,"replace_occupied")
-        library.prop(state, "complete_structure")
         selected_id = state.rows[state.index].identifier if 0<=state.index<len(state.rows) else ""
+        editing = active is not None and state.variant_instance == active[INSTANCE]
+        choices = len(shape_choices(state, context)) > 1
+        editor = library
+        if state.variants or choices:
+            editor = library.box()
+            caption = "当前实例变体：" + active.name if editing and active is not None else "导入参数"
+            editor.label(text=caption, icon="OPTIONS")
+            if editing:
+                editor.label(text="修改后自动应用", icon="CHECKMARK")
+            if any(variant.key in {"half", "part"} and {item[0] for item in variant_items(variant, context)}
+                   in ({"lower", "upper"}, {"head", "foot"}) for variant in state.variants):
+                editor.prop(state, "complete_structure")
+        if editing and active is not None and active[IDENTIFIER].endswith("_button"):
+            editor.label(text="已做关键帧的通电状态仍由动画控制", icon="INFO")
         if selected_id.split(":")[-1] in {"spawner","trial_spawner"} or (active and active.get(IDENTIFIER,"").split(":")[-1] in {"spawner","trial_spawner"}):
             library.prop(state,"spawn_entity")
         if selected_id.split(":")[-1] in {"potion","splash_potion","lingering_potion","tipped_arrow","arrow"} or (active and active.get(IDENTIFIER,"").split(":")[-1] in {"potion","splash_potion","lingering_potion","tipped_arrow","arrow"}):
             library.prop(state,"potion_key")
             if active and active.get(IDENTIFIER,"").split(":")[-1] in {"potion","splash_potion","lingering_potion","tipped_arrow","arrow"}:
                 _action(library,"应用药水预设","POTION","COLOR")
+        banner_values = {v.key: v.value for v in state.variants if v.key.startswith("banner_")}
         for variant in state.variants:
-            variant_row = library.row()
+            if variant.key.startswith("banner_") and variant.key != "banner_mode":
+                if banner_values.get("banner_mode") == "ominous":
+                    continue
+                if (variant.key.startswith(("banner_pattern_", "banner_dye_"))
+                        and int(variant.key.rsplit("_", 1)[1]) > int(banner_values.get("banner_layers") or 0)):
+                    continue
+            variant_row = editor.row()
             variant_row.enabled = not (
                 state.complete_structure
                 and variant.key in {"half", "part"}
@@ -699,10 +940,12 @@ def draw(layout, context):
             variant_row.prop(
                 variant, "value", text=_STATE_LABELS.get(variant.key, variant.key)
             )
-        if len(shape_choices(state, context)) > 1:
-            library.prop(state, "shape_choice")
-        if active is not None:
+        if choices:
+            editor.prop(state, "shape_choice")
+        if active is not None and not particle_active:
             library.label(text="当前实例：" + active.name)
+            if active.get(asset_mining.OVERLAY):
+                library.label(text="透明叠加层 · 在材质预览或渲染模式查看", icon="INFO")
             _action(library,"移除所选资产实例","REMOVE","TRASH")
             _action(library, "升级所选资产材质 / PBR", "PBR_UPGRADE", "MATERIAL")
             if active.get("oxal_mc_studio_slot_phase_schema") == 1:
@@ -713,6 +956,23 @@ def draw(layout, context):
                 _action(library,"应用持物形态","SLOT_PHASE","FILE_REFRESH")
                 library.prop(active,'["'+PROPERTY+'"]',text="阶段（可插帧）")
             control_owner = active if active.type == "ARMATURE" else active.get("oxal_mc_studio_control_rig",active)
+            if asset_mining.supports_instance(active):
+                if active.get(asset_mining.MARK):
+                    pose = control_owner.pose.bones.get(asset_mining.BONE) if control_owner.pose else None
+                    if pose is not None:
+                        asset_rail.draw(library, pose, asset_mining.VALUE)
+                        if asset_mining.BOTH in control_owner:
+                            library.prop(control_owner, f'["{asset_mining.BOTH}"]')
+                        if asset_mining.SIDE in control_owner:
+                            label = "挖掘床头（关闭为床尾）" if active[IDENTIFIER].endswith("_bed") else "挖掘上半格（关闭为下半格）"
+                            side = library.row()
+                            side.enabled = not control_owner.get(asset_mining.BOTH, False)
+                            side.prop(control_owner, f'["{asset_mining.SIDE}"]', text=label)
+                        if (asset_mining.RAIL not in control_owner.data.bones
+                                or (asset_mining.SIDE in control_owner and asset_mining.BOTH not in control_owner)):
+                            _action(library, "更新挖掘控制器", "ADD_MINING", "FILE_REFRESH")
+                else:
+                    _action(library, "给所选方块添加挖掘裂纹", "ADD_MINING", "TEXTURE")
             from ..business.asset import asset_armor
 
             if asset_armor.PART in active:
@@ -727,13 +987,12 @@ def draw(layout, context):
                             or prop == "thickness" and not active[prefix + "3d"]):
                         continue
                     armor.prop(active, '["' + prefix + prop + '"]', text=label)
-            if active.get(IDENTIFIER, "").startswith("minecraft:"):
+            if active.get(IDENTIFIER, "").startswith("minecraft:") or active.get(IDENTIFIER) == "blockloom:ominous_banner":
                 _action(library, "读取所选资产变体", "READ_VARIANT", "EYEDROPPER")
-                apply = library.row()
-                apply.enabled = state.variant_instance == active[INSTANCE]
-                _action(apply, "应用变体 / 重建几何", "REBUILD", "FILE_REFRESH")
             if str(active.get(VERSION,"")) in {"1", "2"}:
-                _action(library,"修复 / 升级Beta实例","REPAIR","TOOL_SETTINGS")
+                label = ("升级旧 Beta 实例" if str(active.get(VERSION)) == "1"
+                         else "修复生成结构（保留动画）")
+                _action(library, label, "REPAIR", "TOOL_SETTINGS")
             controls = {
                 "jaw_open":"龙头下颚",
                 "light_enabled": "灯光",
@@ -756,7 +1015,9 @@ def draw(layout, context):
                         asset_rail.draw(library, bone, label)
                     else:
                         library.prop(control_owner, '["' + prop + '"]', text=label)
-            if control_owner.type == "ARMATURE":
+            if firework_item:
+                _draw_firework_controls(library, active)
+            elif control_owner.type == "ARMATURE":
                 for spec in dynamic_specs:
                     pose = control_owner.pose.bones.get(spec.get("bone","控制 · "+spec["label"]))
                     if pose is not None:
@@ -788,7 +1049,7 @@ def draw(layout, context):
                 elif "粒子种子" in active:
                     library.prop(active,'["粒子种子"]',text="粒子种子")
                 _action(library,"重建时间轴粒子","PARTICLES_REBUILD","FILE_REFRESH")
-            if active.get("oxal_mc_studio_projectile_schema"):
+            if active.get("oxal_mc_studio_projectile_schema") and not firework_item:
                 if active.get("oxal_mc_studio_projectile_schema", 0) >= 3:
                     from ..business.asset.asset_projectile_clock import cache_status
                     library.label(text="阶段2触发并自动播放，阶段3关闭", icon="INFO")
@@ -824,7 +1085,7 @@ def draw(layout, context):
                 from ..business.asset.asset_native_rigs import editable_fields
                 native_sliders = editable_fields(active)
             shown_sliders = set()
-            for field in json.loads(active.get("oxal_mc_studio_effect_fields","[]")):
+            for field in (() if firework_item else json.loads(active.get("oxal_mc_studio_effect_fields","[]"))):
                 if field == "命中帧" and active.get("oxal_mc_studio_projectile_schema"):
                     continue
                 if field in active:
@@ -838,6 +1099,62 @@ def draw(layout, context):
     from ..util.ownership import owns
 
     enchant_active = active if active is not None and owns(active, active) and owns(active, context.object) else None
+    particles = _section(layout, state, "particle_open")
+    if particles is not None:
+        particles.prop(state, "particle_category")
+        particles.prop(state, "particle_search")
+        content = particles.split(factor=.65)
+        listing, actions = content.column(), content.column(align=True)
+        actions.prop(state, "particle_show_items", text="自带粒子物品", toggle=True)
+        if state.particle_rows:
+            listing.template_list("OXALMCSTUDIO_UL_assets", "particles", state, "particle_rows", state, "particle_index", rows=8)
+            for destination, label, icon in (("ORIGIN", "原点导入", "WORLD"), ("CURSOR", "游标导入", "PIVOT_CURSOR")):
+                _action(actions, label, "PARTICLE_IMPORT", icon).destination = destination
+            selected_particle = state.particle_rows[state.particle_index]
+            if selected_particle.icon_id:
+                actions.template_icon(icon_value=selected_particle.icon_id, scale=3.0)
+            chosen = selected_particle.identifier
+            particles.label(text=chosen, translate=False)
+            method = ("原版物品 · 连同物品导入" if chosen.startswith("minecraft:") else
+                      "原生发射器升空 · 几何节点爆炸" if chosen == "oxal:fireworks" else
+                      "原生粒子发生器" if chosen.startswith(("oxal:v14_", "oxal:java_")) or chosen == "oxal:spores" else "独立模型特效")
+            particles.label(text=method)
+        else:
+            particles.label(text="没有匹配的粒子")
+        if active is not None and (
+            (particle_active and active.get("blockloom_firework_schema")) or (firework_item and library is None)
+        ):
+            particles.label(text=active.name)
+            _action(particles, "移除所选实例", "REMOVE", "TRASH")
+            _draw_firework_controls(particles, active)
+        elif active is not None and particle_active:
+            particles.label(text=active.name)
+            _action(particles, "移除所选粒子实例", "REMOVE", "TRASH")
+            rails = {spec["name"]: spec["bone"] for spec in json.loads(active.get("骨骼控件", "[]"))}
+            for field in json.loads(active.get("oxal_mc_studio_effect_fields", "[]")):
+                if field in rails and active.pose:
+                    asset_rail.draw(particles, active.pose.bones[rails[field]], field)
+                elif active.pose and (master := active.pose.bones.get("总控制")) and field in master:
+                    particles.prop(master, '["'+field+'"]', text=field)
+                elif field in active:
+                    particles.prop(active, '["'+field+'"]', text=field)
+            if "blockloom_spore_mesh_radius" in active:
+                particles.prop(active, '["范围半径"]', text="范围半径（米）")
+                particles.prop(active, '["密度倍率"]', text="密度倍率")
+                _action(particles, "应用范围与密度", "SPORE_RANGE", "FILE_REFRESH")
+            for emitter in active.children_recursive:
+                for system in emitter.particle_systems:
+                    settings = system.settings
+                    box = particles.column(align=True)
+                    box.label(text=system.name)
+                    box.prop(settings, "frame_start", text="发射起始帧")
+                    box.prop(settings, "frame_end", text="发射结束帧")
+                    if "blockloom_leaf_normal" in active:
+                        row = box.row(align=True)
+                        for key, label in (("normal", "普通树叶"), ("pale", "苍白树叶")):
+                            _action(row, label, "PARTICLE_LEAF").destination = key
+            if rails:
+                _action(particles, "进入原生控件姿态模式", "POSE_CONTROLS", "POSE_HLT")
     creatures = _section(layout, state, "creature_open")
     if creatures is not None:
         draw_creatures(creatures, context)
@@ -919,7 +1236,7 @@ def draw(layout, context):
         enchant.label(text="实例参数支持右键插入关键帧", icon="KEY_HLT")
     compositor = _section(layout, state, "compositor_open")
     if compositor is not None:
-        draw_compositor(compositor, context.scene)
+        draw_compositor(compositor, context.scene, section_state=state)
     packs = _section(layout, state, "packs_open")
     if packs is not None:
         packs.prop(state, "pbr_format")

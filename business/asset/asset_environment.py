@@ -271,12 +271,14 @@ def _particles(tx, scene, col, root, short, options, material_for):
             curve = driver(root,'["'+key+'"]',f"{target.location[axis]}+v")
             _var(curve,"v",target,f"location[{axis}]")
         if short != "sculk_shrieker":
-            _control(root, "oxal_mc_studio_vibration_count", "粒子数量", 2.0, 1, 8, label="振动粒子数量")
+            _control(root, "oxal_mc_studio_vibration_count", "粒子数量", 1.0, 1, 8, label="振动粒子数量")
             root["振动飞行时长"] = .1
             curve = driver(root, '["振动飞行时长"]', "max(.05,sqrt(x*x+y*y+z*z)*.05)")
             for axis, name in enumerate("xyz"):
                 _var(curve,name,root,'["内部粒子目标'+str(axis)+'"]')
-            curve.driver.expression = "max(.05,sqrt(x*x+y*y+(z-.5)**2)*.05)"
+            curve.driver.expression = "floor(sqrt(x*x+y*y+(z-.5)**2))*.05"
+            from .asset_sensor_wave import setup_cycle
+            setup_cycle(root,short,clock)
         target["native_target"] = True
     if short == "sculk_shrieker":
         recipes = [("shriek",10,1.5)]
@@ -294,7 +296,38 @@ def _particles(tx, scene, col, root, short, options, material_for):
     for kind, count, lifetime in recipes:
         for index in range(count):
             material = material_for(_textures(kind)[0])
-            if kind == "shriek":
+            if kind == "vibration":
+                from .asset_particle_sprites import textured_card
+                obj = textured_card(tx, material_for, "particle/vibration", (1,1,1), "原版粒子 · 振动")
+                for slot in obj.material_slots:
+                    mat = slot.material
+                    assert mat is not None and mat.node_tree is not None
+                    tree = cast(Any,mat.node_tree)
+                    # The Java vibration layer is full-bright. Read the animated
+                    # sampler directly, independent of any block PBR settings.
+                    mat.use_backface_culling = True
+                    sampler = tree.nodes["OXAL Source Texture"]
+                    facing = tree.nodes.new("ShaderNodeNewGeometry")
+                    coverage = tree.nodes.new("ShaderNodeMath")
+                    coverage.operation = "SUBTRACT"
+                    coverage.inputs[0].default_value = 1.
+                    tree.links.new(facing.outputs["Backfacing"],coverage.inputs[1])
+                    alpha = tree.nodes.new("ShaderNodeMath")
+                    alpha.operation = "MULTIPLY"
+                    tree.links.new(sampler.outputs["Alpha"],alpha.inputs[0])
+                    tree.links.new(coverage.outputs[0],alpha.inputs[1])
+                    emission = tree.nodes.new("ShaderNodeEmission")
+                    tree.links.new(sampler.outputs["Color"],emission.inputs[0])
+                    blend = tree.nodes.new("ShaderNodeMixShader")
+                    tree.links.new(alpha.outputs[0],blend.inputs[0])
+                    tree.links.new(tree.nodes.new("ShaderNodeBsdfTransparent").outputs[0],blend.inputs[1])
+                    tree.links.new(emission.outputs[0],blend.inputs[2])
+                    terminal = next(n for n in tree.nodes if n.type=="OUTPUT_MATERIAL" and n.is_active_output)
+                    tree.links.new(blend.outputs[0],terminal.inputs["Surface"])
+                col.objects.link(obj)
+                obj.parent = root
+                obj["oxal_mc_studio_effect_geometry"] = True
+            elif kind == "shriek":
                 obj = effects._quad(tx,col,root,"原版粒子 · "+kind,material)
             else:
                 obj = mesh_object(tx,"原版粒子 · "+kind,[(-.5,0,-.5),(.5,0,-.5),(.5,0,.5),(-.5,0,.5)],
@@ -304,12 +337,14 @@ def _particles(tx, scene, col, root, short, options, material_for):
                 obj["oxal_mc_studio_effect_geometry"] = True
             obj["age"] = index/count
             obj["oxal_mc_studio_particle_kind"] = kind
-            cast(Any, obj.data).materials[0] = _sprite_material(tx, root, obj, kind, material_for)
+            if kind != "vibration":
+                cast(Any, obj.data).materials[0] = _sprite_material(tx, root, obj, kind, material_for)
             if short in _BURSTS:
                 expression = f"(((frame%max(period,.05)) if loop else progress*period)-{index*.25 if kind == 'shriek' else 0})/{lifetime}"
                 variables = [("period","oxal_mc_studio_particle_period"),("loop","oxal_mc_studio_particle_loop"),("progress","oxal_mc_studio_particle_trigger")]
                 if kind == "vibration":
-                    expression = "((frame%max(period,.05)) if loop else progress*duration)/max(duration,.05)"
+                    expression = "(cycle/max(duration,.05)) if loop else progress"
+                    variables.append(("cycle","振动周期位置"))
                     variables += [("duration","振动飞行时长")]
             else:
                 expression = f"(frame/{lifetime}+{index/count})%1"
@@ -329,8 +364,9 @@ def _particles(tx, scene, col, root, short, options, material_for):
                 factor += "*(loop or progress>0)"
                 age_vars += [("loop","oxal_mc_studio_particle_loop"),("progress","oxal_mc_studio_particle_trigger")]
             if kind == "vibration":
-                factor += f"*(floor(quantity+.5)>{index})"
-                factor += f"*(age+{index}/max(quantity,1)<1)"
+                factor += f"*inside*(duration>0)*(floor(quantity+.5)>{index})"
+                age_vars += [("inside","振动范围内"),("duration","振动飞行时长")]
+                factor += f"*(age>={index}/max(quantity,1))"
                 age_vars.append(("quantity","oxal_mc_studio_vibration_count"))
             if kind == "shriek":
                 factor += "*min(1,max(0,age*.75))"
@@ -344,7 +380,7 @@ def _particles(tx, scene, col, root, short, options, material_for):
                 if ominous and kind in {"flame","soul_fire_flame"}:
                     age_vars.append(("ominous",ominous))
                     factor += f"*(floor(ominous+.5){'==' if kind=='soul_fire_flame' else '!='}{values.index('true')})"
-            scale = .85 if kind == "shriek" else .24 if kind in {"vibration","smoke"} else .07
+            scale = {"shriek":.85,"vibration":.6,"smoke":.24}.get(kind,.07)
             if "smoke" in kind:
                 factor += "*(.5+age)"
             for axis in range(3):
@@ -355,7 +391,7 @@ def _particles(tx, scene, col, root, short, options, material_for):
             origin = (cage_rng.uniform(-.5,.5),cage_rng.uniform(-.5,.5),cage_rng.uniform(0,1)) if short in {"spawner","trial_spawner"} else (0,0,.5)
             for axis in range(3):
                 if kind == "vibration":
-                    curve = driver(obj,"location",f"{origin[axis]}+(target-{origin[axis]})*(age+{index}/max(quantity,1))",index=axis)
+                    curve = driver(obj,"location",f"target+({origin[axis]}-target)*max(0,(age-{index}/max(quantity,1))/(1-{index}/max(quantity,{index+1})))",index=axis)
                     _var(curve,"target",root,'["内部粒子目标'+str(axis)+'"]')
                     _var(curve,"age",obj,'["age"]')
                     _var(curve,"quantity",root,'["oxal_mc_studio_vibration_count"]')
@@ -374,10 +410,51 @@ def _particles(tx, scene, col, root, short, options, material_for):
                             for angle in (-math.pi/6,math.pi/6)
                             for x,y in ((-1,-1),(1,-1),(1,1),(-1,1))]
                 cast(Any,obj.data).vertices.foreach_set("co",[component for point in vertices for component in point])
+            elif kind == "vibration":
+                from .asset_sensor_wave import orient
+                orient(tx,obj,root)
             elif scene.camera:
                 constraint = cast(Any, obj.constraints.new("TRACK_TO"))
                 constraint.target = scene.camera
                 constraint.track_axis, constraint.up_axis = "TRACK_NEGATIVE_Y", "UP_Z"
+
+    if short in {"sculk_sensor", "calibrated_sculk_sensor"}:
+        _sensor_dust(tx, col, root, short, clock, material_for)
+
+
+def _sensor_dust(tx, col, root, short, clock, material_for):
+    from . import asset_playback
+    from .asset_particle_sprites import textured_card
+    from .asset_projectile_effects import billboard
+
+    phase, values = _state(root, "minecraft:"+short, "sculk_sensor_phase")
+    if not phase or "active" not in values:
+        raise ValueError("感测体缺少激活阶段")
+    for i, (x,y) in enumerate(((.6,.18),(-.6,-.24),(.1,.6),(-.27,-.6))):
+        obj = textured_card(tx,material_for,"particle/generic_0",(1,1,1),f"感测体激活粉尘 {i+1}")
+        col.objects.link(obj)
+        obj.parent = root
+        obj["oxal_mc_studio_effect_geometry"] = True
+        obj["oxal_mc_studio_particle_kind"] = "sensor_dust"
+        obj["age"] = 0.
+        curve = effects.native(obj,'["age"]',f"((frame+{i}*.63)%2.52)/.45",root,[])
+        asset_playback.retarget(curve,clock)
+        obj.location = (x,y,.25)
+        driver(obj,"location",".25+.12*min(v,1)",obj,"age",2)
+        for axis in range(3):
+            curve = effects.native(obj,"scale",f".095*max(0,1-age)*enabled*window*(floor(p+.5)=={values.index('active')})",
+                                   root,[("enabled","particles_enabled"),("p",phase)],axis)
+            _var(curve,"age",obj,'["age"]')
+            _var(curve,"window",clock,'["'+asset_playback.ACTIVE+'"]')
+        billboard(tx,obj,plane_rotation=0.)
+        for slot in obj.material_slots:
+            mat = slot.material
+            assert mat is not None and mat.node_tree is not None
+            color = mat.node_tree.nodes["OXAL Tint"].inputs[2]
+            for axis,(start,end) in enumerate((((57/255)**2.2,1),((214/255)**2.2,0),((224/255)**2.2,0))):
+                expression = f"{start}+({end}-{start})*min(1,v)"
+                driver(color,"default_value",expression,obj,"age",axis)
+                driver(mat,"diffuse_color",expression,obj,"age",axis)
 
 
 def _spores(tx,scene,col,root,options,material_for):
@@ -647,6 +724,11 @@ def post_compile(root,scene,options):
     end_rod_post(root)
     ensure_mutation_allowed()
     from .asset_rigs import _edit
+    short = root.get("oxal_mc_studio_library_identifier","").split(":")[-1]
+    if short in {"sculk_sensor","calibrated_sculk_sensor"}:
+        from . import asset_playback, asset_sensor_wave
+        channel, values = _state(root,"minecraft:"+short,"sculk_sensor_phase")
+        asset_sensor_wave.bind_phase(root,channel,values,short,root[asset_playback.CLOCK])
     widget = root.get(WIDGET)
     if widget is not None:
         name = SUN_TARGET if root.get("向日葵花朵朝向版本") == 6 else TARGET

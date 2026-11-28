@@ -1,9 +1,33 @@
 {
   "repository": "https://github.com/bai-po/oxal-mc-studio",
-  "source_path": "白珀-人模V2.4.9.blend",
-  "sha256": "8267b3f2f11ed69e3f710c071da777d069313a84aa18d9d3ad4596c3ae9ab48f",
+  "source_path": "白珀-人模V2.4.14.blend",
+  "sha256": "8aa78d4d74b08f98cd344dd82ee0fbdcc0abd3c38f83b431c06783f56636ff2f",
   "derived_schema": 2,
   "derived": [
+    {
+      "path": "oxal_baipo_mc_body_2_4_14.blend",
+      "sha256": "8c583049976140c4122d554e596b09f8c3107a7a7b8f13da513593f95cdbbd8e"
+    },
+    {
+      "path": "baipo_native_ankles.blend",
+      "sha256": "09d29305d4f46d1863cdb3e94fc035801d1829246bcea16b317a86fafddf9048"
+    },
+    {
+      "path": "oxal_baipo_mc_body_2_4_13.blend",
+      "sha256": "dcb82aed8cd9047b894af88586cf91484162e4ae5d6dd665a231cc79544110c8"
+    },
+    {
+      "path": "oxal_baipo_mc_body_2_4_12.blend",
+      "sha256": "414d7830b440509f0a29a8a24e5fecff67a7603c4bd48f5c5be403d240c56c34"
+    },
+    {
+      "path": "oxal_baipo_mc_body_2_4_11.blend",
+      "sha256": "0f28cf4fb1d21eb91d82814124ae95388ef16081502ba8cefc64c8c62cd08921"
+    },
+    {
+      "path": "oxal_baipo_mc_body_2_4_10.blend",
+      "sha256": "1f53f626233a92f498d5e7cc176362b69344d4f2c923a3aafd6a63df319c19ac"
+    },
     {
       "path": "oxal_baipo_mc_body_2_4_9.blend",
       "sha256": "d9000b158ac47e1642858e206456e3fd550b368d5167111caed6bbe37a797b60"
@@ -49,7 +73,13 @@
       "2.4.6",
       "2.4.7",
       "2.4.8",
-      "2.4.9"
+      "2.4.9",
+      "2.4.10",
+      "2.4.11",
+      "2.4.12",
+      "2.4.13",
+      "2.4.14",
+      "2.4.15"
     ],
     "deduplication": "One byte-identical objects table serves model versions 2.4.2 through 2.4.7; original descriptor Git paths and hashes are retained in its sources list. The distinct 2.4.0 declaration remains under legacy/."
   },
@@ -60,14 +90,14 @@
     "source_path": "oxal_mc_studio/models/oxal_baipo_mc_model.blend",
     "sha256": "6b727592d2228d2122ee4c20f239f83b6cb11f3605c1c2e0307c236cec27288e"
   },
-  "model_version": "2.4.9",
+  "model_version": "2.4.15",
   "current_source": {
-    "path": "白珀-人模V2.4.9.blend",
-    "sha256": "8267b3f2f11ed69e3f710c071da777d069313a84aa18d9d3ad4596c3ae9ab48f",
+    "path": "白珀-人模V2.4.14.blend",
+    "sha256": "8aa78d4d74b08f98cd344dd82ee0fbdcc0abd3c38f83b431c06783f56636ff2f",
     "kind": "Complete native project with original controls and six new facial controls",
     "derived_from": {
-      "path": "白珀-人模V2.4.8.blend",
-      "sha256": "eca292a69d5afad54a3171f271cae24153bd61064946ef1c4eea017853c497b1"
+      "path": "白珀-人模V2.4.13.blend",
+      "sha256": "0511d54dd3cf925d10aee401a1e8422b553bc859edfc03e3df7c75b8b8761f12"
     }
   },
   "versions": {
@@ -1537,6 +1567,498 @@
         "scale": "The common eye control scales every expression along X and Z. Pupil and brow expressions also support per-eye scaling.",
         "shadow": "Packed 16-bit grayscale texture face_shadow_mask.png, sampled from the deformed eyelid and face positions on the front of the base head. Independent of the eye switches and skin overlay."
       }
+    },
+    "2.4.10": {
+      "source": {
+        "path": "白珀-人模V2.4.10.blend",
+        "sha256": "e4175775b04c53af2622b23948238b5597f2d50ef4bb9695b32651eebf6d67b4"
+      },
+      "body": {
+        "path": "oxal_baipo_mc_body_2_4_10.blend",
+        "sha256": "1f53f626233a92f498d5e7cc176362b69344d4f2c923a3aafd6a63df319c19ac"
+      },
+      "source_version": "2.4.9",
+      "coordinate_system": "native armature local",
+      "controls": [
+        "L.眉毛",
+        "R.眉毛",
+        "L.下眼皮",
+        "R.下眼皮",
+        "L.眼睛表情切换",
+        "R.眼睛表情切换",
+        "眉纹切换·轨道",
+        "单眼皮肤",
+        "单眼皮肤·轨道",
+        "眼睛表情",
+        "眼睛表情·轨道",
+        "眉毛开关",
+        "眉毛开关·轨道"
+      ],
+      "head_translation": "Parented to 脖子 with the original rest transform and disconnected joint",
+      "expression": "Per-eye expression switches and a five-stop selector. The fifth stop shades the entire face. The separate brow switch hides ordinary brows and brings active pupil expressions in front of the native lids.",
+      "skin_resolutions": [
+        64,
+        128
+      ],
+      "armor": {
+        "path": "oxal_armor_parts_2_4_2.blend",
+        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+      },
+      "armor_bindings": {
+        "path": "ARMOR_2_4_2.json",
+        "sha256": "85f72abdcf79b8fec8cce974d898f2f91aef98c2bff3b96dffd370f26b834519"
+      },
+      "layer_resolution": {
+        "path": "LAYER_RESOLUTION_UNIFIED.json",
+        "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
+      },
+      "back": {
+        "path": "BACK_2_4_2.json",
+        "sha256": "d9078060bd0366ab1c3152e38976697622d0e9df34255ed740a1e2a66a0497dd"
+      },
+      "lid_uv_mask_schema": 1,
+      "face_controls_schema": 12,
+      "brow_rotation_limit_degrees": 30,
+      "expression_scale": 0.75,
+      "single_eye": "The selected raw-skin side has a bare illustrated eye window.",
+      "lid_seam": "The inner edges of the upper and lower lids meet the nasal skin under native blink.",
+      "mouth": "The native type switch selects independent discrete or linear mouth poses and materials.",
+      "eye_expressions": {
+        "modes": [
+          "关闭",
+          "闭眼",
+          "红心",
+          "蚊香眼",
+          "黑脸",
+          "闭眼·纯色眉纹"
+        ],
+        "switches": [
+          "L.眼睛表情切换",
+          "R.眼睛表情切换"
+        ],
+        "roll": [
+          "L.眼睛",
+          "R.眼睛"
+        ],
+        "spiral_material_angle": "Native keyframeable shader input in addition to per-eye bone roll.",
+        "sprites": {
+          "container": "b92355b32f566dd5ec209dcf6f25ddd239fdf967a70af42308ef9607aab3b194",
+          "full": "acb11da7611dc8239d4da2fe500cca2fe88a2c4facccf42fa7207c0e9dba4a16"
+        },
+        "scale": "The common eye control scales every expression along X and Z. Pupil and brow expressions also support per-eye scaling.",
+        "shadow": "Packed 16-bit grayscale texture face_shadow_mask.png, sampled from the deformed eyelid and face positions on the front of the base head. Independent of the eye switches and skin overlay."
+      },
+      "layer_tree_contract": "d78c402e6076f420bb9ad9a450e7b3ab02583ef80af9ed59b378e40b9b559117"
+    },
+    "2.4.11": {
+      "source": {
+        "path": "白珀-人模V2.4.11.blend",
+        "sha256": "d3b0d20b4a4fb4e0c2699df67707d592b9cca8c1a0d48b90753b4d6a44924f9f"
+      },
+      "body": {
+        "path": "oxal_baipo_mc_body_2_4_11.blend",
+        "sha256": "0f28cf4fb1d21eb91d82814124ae95388ef16081502ba8cefc64c8c62cd08921"
+      },
+      "source_version": "2.4.9",
+      "coordinate_system": "native armature local",
+      "controls": [
+        "L.眉毛",
+        "R.眉毛",
+        "L.下眼皮",
+        "R.下眼皮",
+        "L.眼睛表情切换",
+        "R.眼睛表情切换",
+        "眉纹切换·轨道",
+        "单眼皮肤",
+        "单眼皮肤·轨道",
+        "眼睛表情",
+        "眼睛表情·轨道",
+        "眉毛开关",
+        "眉毛开关·轨道"
+      ],
+      "head_translation": "Parented to 脖子 with the original rest transform and disconnected joint",
+      "expression": "Per-eye expression switches and a five-stop selector. The fifth stop shades the entire face. The separate brow switch hides ordinary brows and brings active pupil expressions in front of the native lids.",
+      "skin_resolutions": [
+        64,
+        128
+      ],
+      "armor": {
+        "path": "oxal_armor_parts_2_4_2.blend",
+        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+      },
+      "armor_bindings": {
+        "path": "ARMOR_2_4_2.json",
+        "sha256": "85f72abdcf79b8fec8cce974d898f2f91aef98c2bff3b96dffd370f26b834519"
+      },
+      "layer_resolution": {
+        "path": "LAYER_RESOLUTION_UNIFIED.json",
+        "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
+      },
+      "back": {
+        "path": "BACK_2_4_2.json",
+        "sha256": "d9078060bd0366ab1c3152e38976697622d0e9df34255ed740a1e2a66a0497dd"
+      },
+      "lid_uv_mask_schema": 1,
+      "face_controls_schema": 12,
+      "brow_rotation_limit_degrees": 30,
+      "expression_scale": 0.75,
+      "single_eye": "The selected raw-skin side has a bare illustrated eye window.",
+      "lid_seam": "The inner edges of the upper and lower lids meet the nasal skin under native blink.",
+      "mouth": "The native type switch selects independent discrete or linear mouth poses and materials.",
+      "eye_expressions": {
+        "modes": [
+          "关闭",
+          "闭眼",
+          "红心",
+          "蚊香眼",
+          "黑脸",
+          "闭眼·纯色眉纹"
+        ],
+        "switches": [
+          "L.眼睛表情切换",
+          "R.眼睛表情切换"
+        ],
+        "roll": [
+          "L.眼睛",
+          "R.眼睛"
+        ],
+        "spiral_material_angle": "Native keyframeable shader input in addition to per-eye bone roll.",
+        "sprites": {
+          "container": "b92355b32f566dd5ec209dcf6f25ddd239fdf967a70af42308ef9607aab3b194",
+          "full": "acb11da7611dc8239d4da2fe500cca2fe88a2c4facccf42fa7207c0e9dba4a16"
+        },
+        "scale": "The common eye control scales every expression along X and Z. Pupil and brow expressions also support per-eye scaling.",
+        "shadow": "Packed 16-bit grayscale texture face_shadow_mask.png, sampled from the deformed eyelid and face positions on the front of the base head. Independent of the eye switches and skin overlay."
+      },
+      "layer_tree_contract": "f90954756586cba4779ef8000a063aa959f424561cd04da49f27eb194bd47812"
+    },
+    "2.4.12": {
+      "source": {
+        "path": "白珀-人模V2.4.12.blend",
+        "sha256": "67f38d5ab8bc06b29e6c5ce0415c819e5ad46f9ac30ceef99d236c5d4c560cc4"
+      },
+      "body": {
+        "path": "oxal_baipo_mc_body_2_4_12.blend",
+        "sha256": "414d7830b440509f0a29a8a24e5fecff67a7603c4bd48f5c5be403d240c56c34"
+      },
+      "source_version": "2.4.11",
+      "coordinate_system": "native armature local",
+      "controls": [
+        "L.眉毛",
+        "R.眉毛",
+        "L.下眼皮",
+        "R.下眼皮",
+        "L.眼睛表情切换",
+        "R.眼睛表情切换",
+        "眉纹切换·轨道",
+        "单眼皮肤",
+        "单眼皮肤·轨道",
+        "眼睛表情",
+        "眼睛表情·轨道",
+        "眉毛开关",
+        "眉毛开关·轨道"
+      ],
+      "head_translation": "Parented to 脖子 with the original rest transform and disconnected joint",
+      "expression": "Per-eye expression switches and a five-stop selector. The fifth stop shades the entire face. The separate brow switch hides ordinary brows and brings active pupil expressions in front of the native lids.",
+      "skin_resolutions": [
+        64,
+        128
+      ],
+      "armor": {
+        "path": "oxal_armor_parts_2_4_2.blend",
+        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+      },
+      "armor_bindings": {
+        "path": "ARMOR_2_4_2.json",
+        "sha256": "85f72abdcf79b8fec8cce974d898f2f91aef98c2bff3b96dffd370f26b834519"
+      },
+      "layer_resolution": {
+        "path": "LAYER_RESOLUTION_UNIFIED.json",
+        "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
+      },
+      "back": {
+        "path": "BACK_2_4_2.json",
+        "sha256": "d9078060bd0366ab1c3152e38976697622d0e9df34255ed740a1e2a66a0497dd"
+      },
+      "lid_uv_mask_schema": 1,
+      "face_controls_schema": 12,
+      "brow_rotation_limit_degrees": 30,
+      "expression_scale": 0.75,
+      "single_eye": "The selected raw-skin side has a bare illustrated eye window.",
+      "lid_seam": "The inner edges of the upper and lower lids meet the nasal skin under native blink.",
+      "mouth": "The native type switch selects independent discrete or linear mouth poses and materials.",
+      "eye_expressions": {
+        "modes": [
+          "关闭",
+          "闭眼",
+          "红心",
+          "蚊香眼",
+          "黑脸",
+          "闭眼·纯色眉纹"
+        ],
+        "switches": [
+          "L.眼睛表情切换",
+          "R.眼睛表情切换"
+        ],
+        "roll": [
+          "L.眼睛",
+          "R.眼睛"
+        ],
+        "spiral_material_angle": "Native keyframeable shader input in addition to per-eye bone roll.",
+        "sprites": {
+          "container": "b92355b32f566dd5ec209dcf6f25ddd239fdf967a70af42308ef9607aab3b194",
+          "full": "acb11da7611dc8239d4da2fe500cca2fe88a2c4facccf42fa7207c0e9dba4a16"
+        },
+        "scale": "The common eye control scales every expression along X and Z. Pupil and brow expressions also support per-eye scaling.",
+        "shadow": "Packed 16-bit grayscale texture face_shadow_mask.png, sampled from the deformed eyelid and face positions on the front of the base head. Independent of the eye switches and skin overlay."
+      },
+      "layer_tree_contract": "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"
+    },
+    "2.4.13": {
+      "source": {
+        "path": "白珀-人模V2.4.13.blend",
+        "sha256": "0511d54dd3cf925d10aee401a1e8422b553bc859edfc03e3df7c75b8b8761f12"
+      },
+      "body": {
+        "path": "oxal_baipo_mc_body_2_4_13.blend",
+        "sha256": "dcb82aed8cd9047b894af88586cf91484162e4ae5d6dd665a231cc79544110c8"
+      },
+      "source_version": "2.4.12",
+      "coordinate_system": "native armature local",
+      "controls": [
+        "L.眉毛",
+        "R.眉毛",
+        "L.下眼皮",
+        "R.下眼皮",
+        "L.眼睛表情切换",
+        "R.眼睛表情切换",
+        "眉纹切换·轨道",
+        "单眼皮肤",
+        "单眼皮肤·轨道",
+        "眼睛表情",
+        "眼睛表情·轨道",
+        "眉毛开关",
+        "眉毛开关·轨道"
+      ],
+      "head_translation": "Parented to 脖子 with the original rest transform and disconnected joint",
+      "expression": "Per-eye expression switches and a five-stop selector. The fifth stop shades the entire face. The separate brow switch hides ordinary brows and brings active pupil expressions in front of the native lids.",
+      "skin_resolutions": [
+        64,
+        128
+      ],
+      "armor": {
+        "path": "oxal_armor_parts_2_4_2.blend",
+        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+      },
+      "armor_bindings": {
+        "path": "ARMOR_2_4_2.json",
+        "sha256": "85f72abdcf79b8fec8cce974d898f2f91aef98c2bff3b96dffd370f26b834519"
+      },
+      "layer_resolution": {
+        "path": "LAYER_RESOLUTION_UNIFIED.json",
+        "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
+      },
+      "back": {
+        "path": "BACK_2_4_2.json",
+        "sha256": "d9078060bd0366ab1c3152e38976697622d0e9df34255ed740a1e2a66a0497dd"
+      },
+      "lid_uv_mask_schema": 1,
+      "face_controls_schema": 12,
+      "brow_rotation_limit_degrees": 30,
+      "expression_scale": 0.75,
+      "single_eye": "The selected raw-skin side has a bare illustrated eye window.",
+      "lid_seam": "The inner edges of the upper and lower lids meet the nasal skin under native blink.",
+      "mouth": "The native type switch selects independent discrete or linear mouth poses and materials.",
+      "eye_expressions": {
+        "modes": [
+          "关闭",
+          "闭眼",
+          "红心",
+          "蚊香眼",
+          "黑脸",
+          "闭眼·纯色眉纹"
+        ],
+        "switches": [
+          "L.眼睛表情切换",
+          "R.眼睛表情切换"
+        ],
+        "roll": [
+          "L.眼睛",
+          "R.眼睛"
+        ],
+        "spiral_material_angle": "Native keyframeable shader input in addition to per-eye bone roll.",
+        "sprites": {
+          "container": "b92355b32f566dd5ec209dcf6f25ddd239fdf967a70af42308ef9607aab3b194",
+          "full": "acb11da7611dc8239d4da2fe500cca2fe88a2c4facccf42fa7207c0e9dba4a16"
+        },
+        "scale": "The common eye control scales every expression along X and Z. Pupil and brow expressions also support per-eye scaling.",
+        "shadow": "Packed 16-bit grayscale texture face_shadow_mask.png, sampled from the deformed eyelid and face positions on the front of the base head. Independent of the eye switches and skin overlay."
+      },
+      "layer_tree_contract": "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"
+    },
+    "2.4.14": {
+      "source": {
+        "path": "白珀-人模V2.4.14.blend",
+        "sha256": "8aa78d4d74b08f98cd344dd82ee0fbdcc0abd3c38f83b431c06783f56636ff2f"
+      },
+      "body": {
+        "path": "oxal_baipo_mc_body_2_4_14.blend",
+        "sha256": "8c583049976140c4122d554e596b09f8c3107a7a7b8f13da513593f95cdbbd8e"
+      },
+      "source_version": "2.4.13",
+      "coordinate_system": "native armature local",
+      "controls": [
+        "L.眉毛",
+        "R.眉毛",
+        "L.下眼皮",
+        "R.下眼皮",
+        "L.眼睛表情切换",
+        "R.眼睛表情切换",
+        "眉纹切换·轨道",
+        "单眼皮肤",
+        "单眼皮肤·轨道",
+        "眼睛表情",
+        "眼睛表情·轨道",
+        "眉毛开关",
+        "眉毛开关·轨道"
+      ],
+      "head_translation": "Parented to 脖子 with the original rest transform and disconnected joint",
+      "expression": "Six native selector positions from top to bottom. Each eye has its own expression switch. The face shadow works independently.",
+      "skin_resolutions": [
+        64,
+        128
+      ],
+      "armor": {
+        "path": "oxal_armor_parts_2_4_2.blend",
+        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+      },
+      "armor_bindings": {
+        "path": "ARMOR_2_4_2.json",
+        "sha256": "85f72abdcf79b8fec8cce974d898f2f91aef98c2bff3b96dffd370f26b834519"
+      },
+      "layer_resolution": {
+        "path": "LAYER_RESOLUTION_UNIFIED.json",
+        "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
+      },
+      "back": {
+        "path": "BACK_2_4_2.json",
+        "sha256": "d9078060bd0366ab1c3152e38976697622d0e9df34255ed740a1e2a66a0497dd"
+      },
+      "lid_uv_mask_schema": 2,
+      "face_controls_schema": 13,
+      "brow_rotation_limit_degrees": 30,
+      "expression_scale": 0.75,
+      "single_eye": "The selected raw-skin side has a bare illustrated eye window.",
+      "lid_seam": "The inner edges of the upper and lower lids meet the nasal skin under native blink.",
+      "mouth": "The native type switch selects independent discrete or linear mouth poses and materials.",
+      "eye_expressions": {
+        "modes": [
+          "关闭",
+          "闭眼",
+          "闭眼·纯色眉纹",
+          "红心",
+          "蚊香眼",
+          "黑脸"
+        ],
+        "switches": [
+          "L.眼睛表情切换",
+          "R.眼睛表情切换"
+        ],
+        "roll": [
+          "L.眼睛",
+          "R.眼睛"
+        ],
+        "spiral_material_angle": "Native keyframeable shader input in addition to per-eye bone roll.",
+        "sprites": {
+          "container": "b92355b32f566dd5ec209dcf6f25ddd239fdf967a70af42308ef9607aab3b194",
+          "full": "acb11da7611dc8239d4da2fe500cca2fe88a2c4facccf42fa7207c0e9dba4a16"
+        },
+        "scale": "The common eye control scales every expression along X and Z. Pupil and brow expressions also support per-eye scaling.",
+        "shadow": "Packed 16-bit grayscale texture face_shadow_mask.png, sampled from the deformed eyelid and face positions on the front of the base head. Independent of the eye switches and skin overlay."
+      },
+      "layer_tree_contract": "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"
+    },
+    "2.4.15": {
+      "source": {
+        "path": "白珀-人模V2.4.14.blend",
+        "sha256": "8aa78d4d74b08f98cd344dd82ee0fbdcc0abd3c38f83b431c06783f56636ff2f"
+      },
+      "body": {
+        "path": "oxal_baipo_mc_body_2_4_14.blend",
+        "sha256": "8c583049976140c4122d554e596b09f8c3107a7a7b8f13da513593f95cdbbd8e"
+      },
+      "source_version": "2.4.14",
+      "coordinate_system": "native armature local",
+      "controls": [
+        "L.眉毛",
+        "R.眉毛",
+        "L.下眼皮",
+        "R.下眼皮",
+        "L.眼睛表情切换",
+        "R.眼睛表情切换",
+        "眉纹切换·轨道",
+        "单眼皮肤",
+        "单眼皮肤·轨道",
+        "眼睛表情",
+        "眼睛表情·轨道",
+        "眉毛开关",
+        "眉毛开关·轨道"
+      ],
+      "head_translation": "Parented to 脖子 with the original rest transform and disconnected joint",
+      "expression": "Six native selector positions from top to bottom. Each eye has its own expression switch. The face shadow works independently.",
+      "skin_resolutions": [
+        64,
+        128
+      ],
+      "armor": {
+        "path": "oxal_armor_parts_2_4_2.blend",
+        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+      },
+      "armor_bindings": {
+        "path": "ARMOR_2_4_2.json",
+        "sha256": "85f72abdcf79b8fec8cce974d898f2f91aef98c2bff3b96dffd370f26b834519"
+      },
+      "layer_resolution": {
+        "path": "LAYER_RESOLUTION_UNIFIED.json",
+        "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
+      },
+      "back": {
+        "path": "BACK_2_4_2.json",
+        "sha256": "d9078060bd0366ab1c3152e38976697622d0e9df34255ed740a1e2a66a0497dd"
+      },
+      "lid_uv_mask_schema": 2,
+      "face_controls_schema": 20,
+      "brow_rotation_limit_degrees": 30,
+      "expression_scale": 0.75,
+      "single_eye": "The selected raw-skin side has a bare illustrated eye window.",
+      "lid_seam": "The inner edges of the upper and lower lids meet the nasal skin under native blink.",
+      "mouth": "The native type switch selects independent discrete or linear mouth poses and materials.",
+      "eye_expressions": {
+        "modes": [
+          "关闭",
+          "闭眼",
+          "闭眼·纯色眉纹",
+          "红心",
+          "蚊香眼",
+          "黑脸"
+        ],
+        "switches": [
+          "L.眼睛表情切换",
+          "R.眼睛表情切换"
+        ],
+        "roll": [
+          "L.眼睛",
+          "R.眼睛"
+        ],
+        "spiral_material_angle": "Native keyframeable shader input in addition to per-eye bone roll.",
+        "sprites": {
+          "container": "b92355b32f566dd5ec209dcf6f25ddd239fdf967a70af42308ef9607aab3b194",
+          "full": "acb11da7611dc8239d4da2fe500cca2fe88a2c4facccf42fa7207c0e9dba4a16"
+        },
+        "scale": "The common eye control scales every expression along X and Z. Pupil and brow expressions also support per-eye scaling.",
+        "shadow": "Packed 16-bit grayscale texture face_shadow_mask.png, sampled from the deformed eyelid and face positions on the front of the base head. Independent of the eye switches and skin overlay."
+      },
+      "layer_tree_contract": "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"
     }
   },
   "source_kind": "offline derivative of authored complete standalone native model",
@@ -1705,12 +2227,12 @@
     "transforms": "Child Of basis and inverse are mapped together from source rig to target rig; target world translation, rotation and scale do not apply twice."
   },
   "source_model": {
-    "path": "白珀-人模V2.4.9.blend",
-    "sha256": "8267b3f2f11ed69e3f710c071da777d069313a84aa18d9d3ad4596c3ae9ab48f",
+    "path": "白珀-人模V2.4.14.blend",
+    "sha256": "8aa78d4d74b08f98cd344dd82ee0fbdcc0abd3c38f83b431c06783f56636ff2f",
     "kind": "Complete native human source with face controls",
     "derived_from": {
-      "path": "白珀-人模V2.4.8.blend",
-      "sha256": "eca292a69d5afad54a3171f271cae24153bd61064946ef1c4eea017853c497b1"
+      "path": "白珀-人模V2.4.13.blend",
+      "sha256": "0511d54dd3cf925d10aee401a1e8422b553bc859edfc03e3df7c75b8b8761f12"
     }
   }
 }

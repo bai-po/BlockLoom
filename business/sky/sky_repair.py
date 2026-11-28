@@ -408,3 +408,106 @@ def apply(scene, root, controller, settings):
             root["oxal_mc_studio_cloud_structure"] = old_structure
         raise
     return "已修复已有 Beta 天空并恢复 193 原始 3D 日月图；动画、材质与云对象保持"
+
+
+def _transfer_legacy_values(old_owner, old_controller, values):
+    """Best-effort, range-clamped transfer of scalar parameters from legacy skies."""
+    import math
+
+    from . import sky_legacy
+
+    transferred = {}
+    for key, (_caption, default, native) in sky_schema.PARAMETERS.items():
+        if key in sky_schema.COLOR_KEYS:
+            continue
+        raw = None
+        if not isinstance(old_owner, bpy.types.Object) and hasattr(old_owner, key):
+            raw = getattr(old_owner, key)
+        elif native in old_controller:
+            raw = old_controller[native]
+        elif sky_legacy.input_path(old_owner, key) is not None and isinstance(old_owner, bpy.types.Object):
+            raw = old_owner.get(native)
+        if raw is None:
+            continue
+        if isinstance(default, bool):
+            transferred[key] = bool(raw)
+        elif isinstance(default, str):
+            if isinstance(raw, str) and raw in {item[0] for item in sky_schema.SPEED_ITEMS}:
+                transferred[key] = raw
+            elif isinstance(raw, int) and 0 <= raw < len(sky_schema.SPEED_ITEMS):
+                transferred[key] = sky_schema.SPEED_ITEMS[raw][0]
+        elif isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw):
+            lo, hi = sky_schema.RANGES[key]
+            clamped = min(hi, max(lo, raw))
+            transferred[key] = round(clamped) if isinstance(default, int) else float(clamped)
+
+    # Ensure day/night transition times remain strictly ordered.
+    s0 = transferred.get("sunrise_start", values.sunrise_start)
+    s1 = transferred.get("sunrise_end", values.sunrise_end)
+    s2 = transferred.get("sunset_start", values.sunset_start)
+    s3 = transferred.get("night_start", values.night_start)
+    if not (s0 < s1 <= s2 < s3):
+        for key in ("sunrise_start", "sunrise_end", "sunset_start", "night_start"):
+            transferred.pop(key, None)
+
+    for key, val in transferred.items():
+        setattr(values, key, val)
+    return transferred
+
+
+def upgrade_to_latest(scene):
+    """One-click upgrade any older managed or legacy sky to the latest v5 sky."""
+    from . import sky, sky_color, sky_legacy, sky_modes, sky_state
+
+    ensure_mutation_allowed()
+    legacy = sky_legacy.active_controls(scene)
+    if legacy is not None:
+        old_root, old_controller, old_owner = legacy
+        old_flags = (old_root.hide_viewport, old_root.hide_render)
+        old_world = scene.world
+        saved_inputs = sky_state.capture_inputs(scene)
+        try:
+            values = getattr(scene, sky_state.VALUES)
+            transferred = _transfer_legacy_values(old_owner, old_controller, values)
+            old_root.hide_viewport = True
+            old_root.hide_render = True
+            scene.world = None
+            sky.SkyTool().load(scene.session_uid, {})
+            cloud_settings = {
+                key: transferred[key]
+                for key in sky_schema.CLOUD_STRUCTURE_KEYS
+                if key in transferred
+            }
+            if cloud_settings:
+                normalized = sky_modes.normalize_modes(
+                    {**sky_modes.actual_structure(sky.controller_for(sky.root_for(scene))), **cloud_settings}
+                )
+                sky.replace_cloud_structure(scene, normalized)
+        except Exception:
+            old_root.hide_viewport, old_root.hide_render = old_flags
+            scene.world = old_world
+            sky_state.restore_inputs(scene, saved_inputs)
+            raise
+        return f"已一键升级旧版天空至最新 v{sky.RESOURCE_VERSION}（已保留原参数并隐藏旧合集）"
+
+    root = sky.root_for(scene)
+    if root is None:
+        sky.SkyTool().load(scene.session_uid, {})
+        return f"已加载最新天空 v{sky.RESOURCE_VERSION}"
+
+    controller = sky.controller_for(root)
+    world = root.get(sky.WORLD_REFERENCE)
+    notes = []
+    if root.get(VERSION) != sky.RESOURCE_VERSION:
+        settings = sky_modes.normalize_modes(sky_modes.actual_structure(controller))
+        apply(scene, root, controller, settings)
+        notes.append(f"版本已升至 v{sky.RESOURCE_VERSION}")
+    if not controller.get(sky_color.MARKER):
+        sky_color.enable(scene, root, controller, world)
+        notes.append("已启用天空色盘")
+    if not controller.get(sky_color.CELESTIAL_MARKER):
+        sky_color.enable_celestial(scene, root, controller, world)
+        notes.append("已启用日月色盘")
+    if not notes:
+        return f"当前天空已是最新 v{sky.RESOURCE_VERSION}，无需升级"
+    return "已一键升级天空：" + "，".join(notes)

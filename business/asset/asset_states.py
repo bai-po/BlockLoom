@@ -83,6 +83,7 @@ def layout(identifier, state, *, complete=True):
     # alternatives. Their placement/type variants still rebuild explicitly.
     if short.endswith(("_bed","chest","_boat","_raft","minecart","_door","_trapdoor","_fence_gate","shulker_box","_banner")) or short in {
         "piston","sticky_piston","armor_stand","bell","dragon_head","end_crystal","enchanting_table","beacon",
+        "jukebox","note_block","icicle","pointed_dripstone",
     }:
         return [], []
     schema = catalog.schema(identifier)

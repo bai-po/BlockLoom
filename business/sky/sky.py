@@ -41,12 +41,22 @@ from ...util.resources import (
     resolve_scene,
     resolve_view_layer,
 )
-from . import sky_inputs, sky_state
-from .sky_schema import CLOUD_STRUCTURE_KEYS, PARAMETERS, RANGES, snapshot, validated
+from . import sky_color, sky_inputs, sky_state
+from .sky_schema import (
+    CELESTIAL_COLORS,
+    CLOUD_STRUCTURE_KEYS,
+    COLOR_KEYS,
+    PARAMETERS,
+    RANGES,
+    SKY_COLORS,
+    snapshot,
+    validated,
+)
 
 RESOURCE_ID = "oxal.sky"
-RESOURCE_VERSION = "4"
-SUPPORTED_RESOURCE_VERSIONS = {"2", "3", RESOURCE_VERSION}
+RESOURCE_VERSION = "5"
+MODERN_VERSIONS = {"4", RESOURCE_VERSION}
+SUPPORTED_RESOURCE_VERSIONS = {"2", "3", "4", RESOURCE_VERSION}
 POLICY = "ACTIVATE_EXISTING"
 SCOPE = "scene"
 logger = logging.getLogger(__name__)
@@ -175,7 +185,7 @@ def input_activation_required(scene):
         return True
     if sky_inputs.legacy_animation(scene):
         return True
-    if root.get(VERSION) == RESOURCE_VERSION:
+    if root.get(VERSION) in MODERN_VERSIONS:
         from .sky_linking import plan
         from .sky_modes import actual_structure
 
@@ -195,7 +205,7 @@ def input_activation_required(scene):
         curve.driver is not None
         and not curve.driver.is_valid
         and any(
-            target.id == scene and target.data_path.startswith(prefixes)
+            target.id == scene and target.data_path.startswith((*prefixes, '["' + sky_inputs.PREFIX))
             for variable in curve.driver.variables
             for target in variable.targets
         )
@@ -210,7 +220,7 @@ def _scene_input_bindings(scene, controller):
         raise ValueError("天空缺少参数驱动，未接管或重建数据")
     aliases = sky_inputs.aliases()
     expected = {
-        '["oxal_mc_studio_selected_slot"]': {
+        ('["oxal_mc_studio_selected_slot"]', 0): {
             "s": f"{sky_state.VALUES}.preset_slot",
             "e": f"{sky_state.VALUES}.preset_keyframes",
             **{
@@ -222,7 +232,25 @@ def _scene_input_bindings(scene, controller):
     for key, (_, _, native) in PARAMETERS.items():
         if key in CLOUD_STRUCTURE_KEYS and not (key == "cloud_light" and controller.get(VERSION) == "2"):
             continue
-        expected[f"[{json.dumps(native, ensure_ascii=False)}]"] = {
+        if key in SKY_COLORS:
+            if not controller.get(sky_color.MARKER):
+                continue
+            for index in range(3):
+                inputs = {"base": sky_inputs.path(key), **{f"v{i}": sky_inputs.path(key,i)
+                         for i in range(sky_state.SLOT_COUNT)}}
+                expected[(f"[{json.dumps(native, ensure_ascii=False)}]",index)] = {
+                    name: path + f"[{index}]" for name,path in inputs.items()}
+            continue
+        if key in CELESTIAL_COLORS:
+            if not sky_color.celestial_input_enabled(controller, key):
+                continue
+            for index in range(3):
+                inputs = {"base": sky_inputs.path(key), **{f"v{i}": sky_inputs.path(key,i)
+                         for i in range(sky_state.SLOT_COUNT)}}
+                expected[(f"[{json.dumps(native, ensure_ascii=False)}]",index)] = {
+                    name: path + f"[{index}]" for name,path in inputs.items()}
+            continue
+        expected[(f"[{json.dumps(native, ensure_ascii=False)}]", 0)] = {
             "base": f"{sky_state.VALUES}.{key}",
             **{
                 f"v{i}": f"{sky_state.SLOTS}[{i}].values.{key}"
@@ -230,7 +258,7 @@ def _scene_input_bindings(scene, controller):
             },
         }
     targets, drivers = [], []
-    curves = {curve.data_path: curve for curve in animation.drivers}
+    curves = {(curve.data_path,curve.array_index): curve for curve in animation.drivers}
     for path, inputs in expected.items():
         curve = curves.get(path)
         driver = curve.driver if curve else None
@@ -242,6 +270,7 @@ def _scene_input_bindings(scene, controller):
             raise ValueError("天空参数驱动缺失或已被改写，未重建数据")
         variables = {variable.name: variable for variable in driver.variables}
         for name, input_path in inputs.items():
+            canonical = aliases.get(input_path,input_path)
             variable = variables.get(name)
             target = variable.targets[0] if variable else None
             if (
@@ -249,10 +278,10 @@ def _scene_input_bindings(scene, controller):
                 or variable.type != "SINGLE_PROP"
                 or target is None
                 or target.id != scene
-                or target.data_path not in {input_path, aliases[input_path]}
+                or target.data_path not in {input_path, canonical}
             ):
                 raise ValueError("天空参数目标已被改写，未接管其它绑定")
-            targets.append((target, aliases[input_path]))
+            targets.append((target, canonical))
         drivers.append(driver)
     return targets, drivers
 
@@ -312,6 +341,30 @@ def _driver(owner, path, expression, variables, index=None):
     return curve
 
 
+def _bind_input(scene, controller, key, index=None):
+    native = PARAMETERS[key][2]
+    suffix = "" if index is None else f"[{index}]"
+    variables = [
+        ("base", scene, sky_inputs.path(key) + suffix),
+        ("s", controller, '["oxal_mc_studio_selected_slot"]'),
+    ]
+    expression = "base"
+    for i in reversed(range(sky_state.SLOT_COUNT)):
+        variables.extend(
+            ((f"v{i}", scene, sky_inputs.path(key,i) + suffix),)
+        )
+        expression = f"v{i} if s=={i + 1} else {expression}"
+    if key == "cloud_light_auto":
+        variables.append(("automatic", controller, '["自动时间"]'))
+        expression = f"automatic or ({expression})"
+    _driver(
+        controller,
+        f"[{json.dumps(native, ensure_ascii=False)}]",
+        expression,
+        variables, index,
+    )
+
+
 def _bind_parameters(scene, controller):
     controller["oxal_mc_studio_scene_uid"] = scene.session_uid
     controller["oxal_mc_studio_selected_slot"] = 0
@@ -330,29 +383,13 @@ def _bind_parameters(scene, controller):
         slot_variables,
     )
     for key, (_caption, default, native) in PARAMETERS.items():
+        if key in COLOR_KEYS:
+            continue
         controller[native] = 0 if isinstance(default, str) else default
         if key in CLOUD_STRUCTURE_KEYS:
             controller[native] = getattr(getattr(scene, sky_state.VALUES), key)
             continue
-        variables = [
-            ("base", scene, sky_inputs.path(key)),
-            ("s", controller, '["oxal_mc_studio_selected_slot"]'),
-        ]
-        expression = "base"
-        for i in reversed(range(sky_state.SLOT_COUNT)):
-            variables.extend(
-                ((f"v{i}", scene, sky_inputs.path(key,i)),)
-            )
-            expression = f"v{i} if s=={i + 1} else {expression}"
-        if key == "cloud_light_auto":
-            variables.append(("automatic", controller, '["自动时间"]'))
-            expression = f"automatic or ({expression})"
-        _driver(
-            controller,
-            f"[{json.dumps(native, ensure_ascii=False)}]",
-            expression,
-            variables,
-        )
+        _bind_input(scene, controller, key)
     _set_cloud_window_ranges(controller)
     _driver(
         controller,
@@ -608,7 +645,7 @@ def _periodic_sampling_updates(root, controller, *, excluded=()):
     """Read-only recognition of the exact previous Beta's redundant drivers."""
     from .sky_repair import _no_animation, curve, matches
 
-    if root.get(VERSION) != RESOURCE_VERSION:
+    if root.get(VERSION) not in MODERN_VERSIONS:
         return []
     settings = json.loads(root["oxal_mc_studio_cloud_structure"])
     domains = _cloud_domains(settings)
@@ -793,7 +830,7 @@ def _apply_cloud_structure(scene, options):
     root = root_for(scene)
     if root is None:
         raise ValueError("请先加载天空")
-    if root.get(VERSION) != RESOURCE_VERSION:
+    if root.get(VERSION) not in MODERN_VERSIONS:
         raise ValueError("请先修复已有 Beta 天空，再应用云范围")
     submitted = options.get("structure")
     if not isinstance(submitted, dict) or set(submitted) != set(CLOUD_WINDOW_KEYS):
@@ -805,7 +842,7 @@ def _apply_cloud_structure(scene, options):
 
 def cloud_structure_plan(scene, root, controller, settings):
     """Read-only domain/ownership validation, also used before a cache dialog."""
-    if root.get(VERSION) != RESOURCE_VERSION:
+    if root.get(VERSION) not in MODERN_VERSIONS:
         raise ValueError("请先修复已有 Beta 天空，再修改云结构")
     _require_cloud_templates(root)
     complete = snapshot(sky_state.effective_values(scene))
@@ -1147,6 +1184,13 @@ class SkyTool:
         ensure_mutation_allowed()
         scene = resolve_scene(session_uid)
         started = perf_counter()
+        from .sky_legacy import active_controls
+
+        legacy = active_controls(scene)
+        if legacy is not None and scene.world is not None:
+            root, controller, _ = legacy
+            return SkyLoadResult(scene.name, root.name, scene.world.name, controller.name, True,
+                                 (perf_counter() - started) * 1000, 0.0, 0.0)
         root = root_for(scene)
         if root is not None:
             controller = controller_for(root)
@@ -1209,6 +1253,8 @@ class SkyTool:
 
                 root[ROLES] = initial_roles(root, controller)
                 world_contract(world, controller)
+                sky_color.install(scene, world, controller)
+                sky_color.install_celestial(scene, world, controller, root=root)
                 from . import sky_celestial
 
                 celestial_images = sky_celestial.Replacement(sky_celestial.plan(world, controller)).apply()
@@ -1285,7 +1331,7 @@ class SkyTool:
         from . import sky_linking
         from .sky_modes import actual_structure
 
-        links = sky_linking.plan(root, controller, actual_structure(controller)) if root.get(VERSION) == RESOURCE_VERSION else []
+        links = sky_linking.plan(root, controller, actual_structure(controller)) if root.get(VERSION) in MODERN_VERSIONS else []
         stored_inputs = sky_state.capture_inputs(scene)
         previous_paths = [(target, target.data_path) for target, _ in targets]
         previous_expressions = [(driver, driver.expression) for driver in drivers]
@@ -1300,7 +1346,9 @@ class SkyTool:
         }
         try:
             sampling_rollback = _simplify_periodic_sampling(sampling_updates)
-            sky_state.materialize_inputs(scene)
+            sky_state.materialize_inputs(
+                scene, inherit_light_colors=sky_color.celestial_is_coupled(controller)
+            )
             sky_inputs.apply_migration(input_migration)
             _set_cloud_window_ranges(controller)
             for driver, _previous, expression in window_updates:
@@ -1356,6 +1404,20 @@ class SkyTool:
         scene = resolve_scene(scene_uid)
         root_for(scene)
         action = options.get("action")
+        if action == "upgrade_sky":
+            from . import sky_repair
+
+            return sky_repair.upgrade_to_latest(scene)
+        if action == "enable_sky_colors":
+            root = root_for(scene)
+            if root is None:
+                raise ValueError("请先加载天空")
+            return sky_color.enable(scene, root, controller_for(root), root.get(WORLD_REFERENCE))
+        if action == "enable_celestial_colors":
+            root = root_for(scene)
+            if root is None:
+                raise ValueError("请先加载天空")
+            return sky_color.enable_celestial(scene, root, controller_for(root), root.get(WORLD_REFERENCE))
         if action == "cloud_mode":
             from .sky_modes import execute
 

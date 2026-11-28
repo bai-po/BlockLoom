@@ -4,6 +4,7 @@ import json
 import logging
 import math
 from array import array
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal, cast, overload
 from uuid import uuid4
@@ -45,6 +46,9 @@ class Creation:
         self.registry_before = None
         self.rollback_callbacks = []
         self.surface_materials = {}
+        self.pbr_images = {}
+        self.pbr_parallax = {}
+        self.mining_pack_trees = {}
         self.image_paths = ImagePaths()
 
     def __enter__(self):
@@ -239,7 +243,9 @@ def material(
     if image.size[0] < 1 or image.size[1] < 1:
         raise ValueError("无法解码贴图：" + path.name)
     image.pack()
-    mat = transaction.track(bpy.data.materials.new(path.stem))
+    mat = transaction.track(bpy.data.materials.new(key or path.stem))
+    if key and mat.name != key:
+        mat["Crafter_full_name"] = key
     mat.use_nodes = True
     mat.diffuse_color = tint
     mat[TEXTURE_KEY] = key
@@ -253,7 +259,10 @@ def material(
     out = tree.nodes.new("ShaderNodeOutputMaterial")
     shader = cast(ShaderNodeBsdfPrincipled, tree.nodes.new("ShaderNodeBsdfPrincipled"))
     assert shader.inputs is not None and shader.outputs is not None
-    cast(NodeSocketFloat, shader.inputs["Roughness"]).default_value = .5
+    from .asset_pbr import BLOCK_ROUGHNESS, install
+
+    if key.partition(":")[-1].startswith("block/"):
+        cast(NodeSocketFloat, shader.inputs["Roughness"]).default_value = BLOCK_ROUGHNESS
     cast(NodeSocketFloat, shader.inputs["Specular IOR Level"]).default_value = .5
     image_node = cast(ShaderNodeTexImage, tree.nodes.new("ShaderNodeTexImage"))
     assert image_node.outputs is not None
@@ -277,7 +286,6 @@ def material(
         ).default_value = emission
     tree.links.new(shader.outputs[0], out.inputs["Surface"])
     configure_animation(mat, path, scene=scene)
-    from .asset_pbr import install
     install(transaction, mat, path, key=key, scene=scene, format=pbr_format, maps=pbr_maps)
     from .asset_surfaces import flame_shadow
     flame_shadow(mat,key)
@@ -471,47 +479,42 @@ FACE_VERTICES = {
 }
 
 
-def _locked_uv(corners, side, variant, coordinates):
-    """Keep block-face texture orientation fixed under quarter-turn block states."""
-    transform = Matrix.Identity(3)
-    for axis in ("x", "y", "z"):
-        if variant.get(axis):
-            transform = (
-                Matrix.Rotation(-math.radians(variant[axis]), 3, axis.upper())
-                @ transform
-            )
-    normals = {
-        "down": (0, -1, 0),
-        "up": (0, 1, 0),
-        "north": (0, 0, -1),
-        "south": (0, 0, 1),
-        "west": (-1, 0, 0),
-        "east": (1, 0, 0),
-    }
-    normal = transform @ Vector(normals[side])
-    new_side = max(normals, key=lambda key: normal.dot(Vector(normals[key])))
-    center = Vector((8, 8, 8))
-    rotated = [center + transform @ (Vector(point) - center) for point in corners]
-    low = [min(point[axis] for point in rotated) for axis in range(3)]
-    high = [max(point[axis] for point in rotated) for axis in range(3)]
-    x1, y1, z1 = low
-    x2, y2, z2 = high
-    canonical_corners = [
-        (x1, y1, z1),
-        (x2, y1, z1),
-        (x2, y2, z1),
-        (x1, y2, z1),
-        (x1, y1, z2),
-        (x2, y1, z2),
-        (x2, y2, z2),
-        (x1, y2, z2),
-    ]
-    canonical = [Vector(canonical_corners[index]) for index in FACE_VERTICES[new_side]]
+# Unit vectors for increasing U and V in Blender UV coordinates, in model space.
+_FACE_AXES = {
+    "down": ((1, 0, 0), (0, 0, 1)),
+    "up": ((1, 0, 0), (0, 0, -1)),
+    "north": ((-1, 0, 0), (0, 1, 0)),
+    "south": ((1, 0, 0), (0, 1, 0)),
+    "west": ((0, 0, 1), (0, 1, 0)),
+    "east": ((0, 0, -1), (0, 1, 0)),
+}
+
+
+@lru_cache(maxsize=384)
+def _uv_basis(side, x, y, z):
+    u, v = (Vector(axis) for axis in _FACE_AXES[side])
+    for axis, angle in zip("XYZ", (x, y, z)):
+        if angle:
+            turn = Matrix.Rotation(-math.radians(angle), 3, axis)
+            u, v = turn @ u, turn @ v
+    # Blockstate rotations map cardinal axes exactly onto cardinal axes.
+    normal = cast(Vector, u.cross(v))
+    rounded = (round(normal.x), round(normal.y), round(normal.z))
+    for dst_u, dst_v in _FACE_AXES.values():
+        du, dv = Vector(dst_u), Vector(dst_v)
+        dst_normal = cast(Vector, du.cross(dv))
+        if (dst_normal.x, dst_normal.y, dst_normal.z) == rounded:
+            return round(du.dot(u)), round(du.dot(v)), round(dv.dot(u)), round(dv.dot(v))
+    raise ValueError("无效的方块状态旋转")
+
+
+def _locked_uv(side, variant, coordinates):
+    # Rotate the authored rectangle about the tile center, including its offset.
+    # Reassigning corners alone stretches off-center, non-square rectangles.
+    a, b, c, d = _uv_basis(side, *(variant.get(axis, 0) for axis in "xyz"))
     return [
-        coordinates[
-            min(range(4), key=lambda i: (canonical[i] - rotated[index]).length_squared)
-        ]
-        for index in FACE_VERTICES[side]
+        (.5 + a * (u - .5) + b * (v - .5), .5 + c * (u - .5) + d * (v - .5))
+        for u, v in coordinates
     ]
 
 
@@ -633,8 +636,9 @@ def elements(transaction: Creation, name, data: dict, material_for, variant=None
         for side, face in element.get("faces", {}).items():
             if side not in FACE_VERTICES:
                 raise ValueError("模型面方向无效")
-            key = catalog.texture(face["texture"], textures)
-            mat = material_for(key, face.get("tintindex", -1))
+            key, slot = catalog.texture_slot(face["texture"], textures)
+            tint = face.get("tintindex", -1)
+            mat = material_for(key, tint, slot=slot)
             if mat not in materials:
                 materials.append(mat)
             offset = len(vertices)
@@ -653,7 +657,7 @@ def elements(transaction: Creation, name, data: dict, material_for, variant=None
             turns = int(face.get("rotation", 0)) // 90
             coordinates = coordinates[turns:] + coordinates[:turns]
             if variant and variant.get("uvlock"):
-                coordinates = _locked_uv(corners, side, variant, coordinates)
+                coordinates = _locked_uv(side, variant, coordinates)
             uvs.append(coordinates)
             indices.append(materials.index(mat))
     if not faces:
@@ -779,4 +783,4 @@ def box(transaction, name, start, end, mat, uv=(0, 0, 16, 16)):
             }
         ],
     }
-    return elements(transaction, name, data, lambda key, tint: mat)
+    return elements(transaction, name, data, lambda key, tint, *, slot: mat)

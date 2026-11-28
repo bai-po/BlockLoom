@@ -109,13 +109,16 @@ def runtime_files(source: Path, *, include_untracked=(), file_list=None) -> list
 
 def validate_source(source: Path) -> str:
     info = assignments(source / "__init__.py")["bl_info"]
-    version = ".".join(str(v) for v in info["version"])
+    major, minor, patch, revision = info["version"]
+    if type(revision) is not int or revision < 1:
+        raise ValueError("Invalid add-on revision")
+    version = f"{major}.{minor}.{patch}"
     identity = assignments(source / "util/identity.py")
     manifest = tomllib.loads((source / "blender_manifest.toml").read_text(encoding="utf8"))
     project = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf8"))
-    if (identity["DISPLAY_VERSION"] != version + "-Beta"
-            or manifest["version"] != version + "-beta"
-            or project["project"]["version"] != version + "b0"):
+    if (identity["DISPLAY_VERSION"] != f"{version}-Beta_A{revision}"
+            or manifest["version"] != f"{version}-beta.{revision}"
+            or project["project"]["version"] != f"{version}b{revision}"):
         raise ValueError("Add-on version/identity declarations do not match")
     containers = json.loads((source / "asset/CONTAINERS.json").read_text(encoding="utf8"))
     for record in containers["files"]:

@@ -24,6 +24,9 @@ from .asset_states import register_control
 _ARROWS = {"arrow", "tipped_arrow", "spectral_arrow"}
 EFFECT_PHASE = "oxal_mc_studio_projectile_effect_phase"
 STAGE_BONE = "阶段 · 0隐藏 1投掷 2特效 3关闭"
+LEGACY_FIREWORK_STAGES = ("隐藏", "投掷", "爆炸", "关闭", "发射")
+FIREWORK_STAGES = ("隐藏", "投掷", "发射", "爆炸", "关闭")
+STAGE_STEP = .35 / 3  # Keep the physical detents used by existing Actions.
 
 
 @lru_cache(maxsize=1)
@@ -221,7 +224,13 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
         _property(root,"阶段",1.0,0,3)
     else:
         for key,prop,label,minimum,maximum,value in controls:
-            register_control(root,"oxal_mc_studio_projectile_"+key,prop,label,minimum,maximum,value)
+            if short == "firework_rocket" and key == "phase":
+                stages = LEGACY_FIREWORK_STAGES if options.get("_legacy_firework_order") else FIREWORK_STAGES
+                if stages == FIREWORK_STAGES:
+                    root["blockloom_firework_order"] = 1
+                register_control(root,"oxal_mc_studio_projectile_phase",prop,label,0,4,value,stages)
+            else:
+                register_control(root,"oxal_mc_studio_projectile_"+key,prop,label,minimum,maximum,value)
     _property(root,"命中帧",float(scene.frame_current),-1048574,1048574)
     _property(root,"随机种子",0,0,100000)
     fields=["阶段","随机种子"] if short in _ARROWS else ["随机种子"]
@@ -293,13 +302,27 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
             if obj.type != "MESH":
                 continue
             for prop in ("hide_render","hide_viewport"):
-                driver(obj,prop,"v!=1",root,EFFECT_PHASE)
+                driver(obj,prop,"v!=1 and v!=4" if short=="firework_rocket" else "v!=1",root,EFFECT_PHASE)
             if spec.get("billboard"):
                 from .asset_projectile_effects import billboard
-                billboard(transaction,obj)
+                billboard(transaction, obj, upright=short == "egg")
     if impact.get("kind") not in {None,"none"}:
         from .asset_projectile_effects import build as native_effects
         native_effects(transaction,scene,collection,root,identifier,options)
+    if short=="firework_rocket":
+        from .asset_fireworks import attach_launch
+        attach_launch(transaction,scene,collection,root,material_for)
+        end = (len(FIREWORK_STAGES) - 1) * STAGE_STEP
+        vertices = [(-.07,0,-.07), (end+.07,0,-.07), (end+.07,0,.07), (-.07,0,.07), (0,0,0), (end,0,0)]
+        edges = [(0,1), (1,2), (2,3), (3,0), (4,5)]
+        for i in range(len(FIREWORK_STAGES)):
+            start = len(vertices)
+            vertices.extend(((i*STAGE_STEP,0,-.026), (i*STAGE_STEP,0,.026)))
+            edges.append((start,start+1))
+        mesh = transaction.track(bpy.data.meshes.new("烟花 · 五档阶段轨道"))
+        mesh.from_pydata(vertices,edges,[])
+        mesh.update()
+        root["blockloom_firework_stage_shape"] = transaction.track(bpy.data.objects.new(mesh.name,mesh))
     root.update_tag()
     return True
 
@@ -408,6 +431,24 @@ def post_compile(root, scene, options):
                         replacement='pose.bones['+json.dumps(new,ensure_ascii=ascii_only)+']'
                         target.data_path=target.data_path.replace(previous,replacement)
     root["oxal_mc_studio_state_controls"] = json.dumps(specs,ensure_ascii=False)
+    rails = json.loads(root.get("骨骼控件","[]"))
+    for rail in rails:
+        rail["bone"] = renamed.get(rail["bone"], rail["bone"])
+    root["骨骼控件"] = json.dumps(rails,ensure_ascii=False)
+    launch = bool(root.get("blockloom_firework_launch_schema"))
+    if launch:
+        stage = root.pose.bones[STAGE_BONE]
+        travel = 4 * STAGE_STEP
+        stage.location.x = STAGE_STEP
+        limit = next(c for c in stage.constraints if c.type == "LIMIT_LOCATION")
+        limit.max_x = travel
+        root.pose.bones["标尺 · "+STAGE_BONE].custom_shape = root["blockloom_firework_stage_shape"]
+        value = f"min(4,max(0,floor(v/{STAGE_STEP!r}+.5)))"
+        # Keep the native burst and launch consumers on their legacy phase IDs.
+        root.animation_data.drivers.find('["阶段"]').driver.expression = (
+            f"4 if ({value})==2 else ({value})-1 if ({value})>2 else ({value})"
+            if root.get("blockloom_firework_order") else value
+        )
     for field in (("烟花形状",) if root.get("oxal_mc_studio_projectile_schema")==2 else ("阶段","烟花形状")):
         curve=root.animation_data.drivers.find('["'+field+'"]') if root.animation_data else None
         if curve is not None:
@@ -415,6 +456,10 @@ def post_compile(root, scene, options):
     heads={"箭型 · 普通 / 药水":(.5,0,.25),"拖尾强度":(.5,0,0)}
     offset=1.1 if root.get("oxal_mc_studio_library_identifier","").split(":")[-1] in _ARROWS else .5
     heads.update({"阶段 · 0隐藏 1投掷 2特效 3关闭":(offset,0,.7),"粒子时长":(offset,0,.2),"范围半径":(offset,0,-.05),"粒子大小":(offset,0,-.3)})
+    if launch:
+        root["blockloom_firework_controls_aligned"] = 1
+        heads.update({name: (offset, 0, .7 - i * .22)
+                      for i, name in enumerate((STAGE_BONE, "烟花形状", "粒子时长", "范围半径", "粒子大小"))})
     with asset_rigs._edit(root,scene) as bones:
         for name,position in heads.items():
             if name not in bones:continue
@@ -425,6 +470,9 @@ def post_compile(root, scene, options):
         if name not in root.pose.bones:continue
         for label in (name,"标尺 · "+name):
             root.pose.bones[label].custom_shape_rotation_euler.x=math.pi/2
+    if launch:
+        from .asset_fireworks import post_compile as compile_launch
+        compile_launch(root,scene)
     root["oxal_mc_studio_rig_driver_contract"] = asset_rigs.driver_contract(root)
     root.update_tag()
 
@@ -442,8 +490,8 @@ def trigger(scene,root):
         require_keyframe_edit(root, path)
     else:
         require_property_edit(root, path)
-    bone.location.x=.35*2/3
+    bone.location.x=(3 if root.get("blockloom_firework_order") else 2)*STAGE_STEP
     if scene.tool_settings.use_keyframe_insert_auto:
         bone.keyframe_insert("location",index=0,frame=scene.frame_current_final)
     root.update_tag()
-    return {"message":"已切至特效阶段；保持阶段2并播放时间轴即可自动播放"}
+    return {"message":"已切至特效阶段；保持此阶段并播放时间轴即可自动播放"}

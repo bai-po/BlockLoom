@@ -3,6 +3,12 @@
 from typing import Any
 
 # key: (caption, default, native controller input)
+SKY_COLORS = {"day_color", "night_color"}
+LIGHT_COLOR_SOURCES = {"sun_light_color": "sun_color", "moon_light_color": "moon_color"}
+CELESTIAL_COLORS = set(LIGHT_COLOR_SOURCES) | set(LIGHT_COLOR_SOURCES.values())
+COLOR_KEYS = SKY_COLORS | CELESTIAL_COLORS
+NEUTRAL_COLOR = (1.0, 1.0, 1.0)
+
 PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "time": ("时间", 8.0, "时间"),
     "auto_time": ("自动时间", False, "自动时间"),
@@ -20,6 +26,9 @@ PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "sun_size": ("太阳画面大小", 1.0, "太阳画面大小"),
     "sun_brightness": ("太阳贴图亮度", 6.0, "太阳画面亮度"),
     "sun_saturation": ("日光饱和度", 1.0, "太阳光照饱和度"),
+    "sun_color": ("太阳贴图颜色", NEUTRAL_COLOR, "太阳颜色"),
+    "sun_light_color": ("日光颜色", NEUTRAL_COLOR, "日光颜色"),
+    "day_color": ("白天天空颜色", NEUTRAL_COLOR, "白天天空颜色"),
     "day_saturation": ("白天天空饱和度", 1.0, "白天天空饱和度"),
     "sun_fade": ("太阳渐显开始", 5.5, "太阳渐显开始"),
     "sun_transition": ("太阳过渡时长", 2.0, "太阳过渡时长"),
@@ -29,6 +38,9 @@ PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "moon_size": ("月亮大小", 1.0, "月亮大小"),
     "night_ambient": ("月夜环境光", 0.08, "月夜环境光"),
     "moon_saturation": ("月光饱和度", 1.0, "月光蓝色饱和度"),
+    "moon_color": ("月亮贴图颜色", NEUTRAL_COLOR, "月亮颜色"),
+    "moon_light_color": ("月光颜色", NEUTRAL_COLOR, "月光颜色"),
+    "night_color": ("夜晚天空颜色", NEUTRAL_COLOR, "夜晚天空颜色"),
     "night_saturation": ("夜晚天空饱和度", 1.0, "夜晚天空饱和度"),
     "moon_temperature": ("月光冷暖", 0.25, "月光冷暖"),
     "moon_softness": ("月光柔和", 0.1, "月光柔和"),
@@ -201,7 +213,7 @@ SPEED_ITEMS = (
 
 
 def snapshot(values) -> dict[str, Any]:
-    return {key: getattr(values, key) for key in PARAMETERS}
+    return {key: tuple(getattr(values, key)) if key in COLOR_KEYS else getattr(values, key) for key in PARAMETERS}
 
 
 def validated(values: dict[str, Any]) -> dict[str, Any]:
@@ -213,7 +225,14 @@ def validated(values: dict[str, Any]) -> dict[str, Any]:
     result = {}
     for key, (_, default, _) in PARAMETERS.items():
         value = values[key]
-        if isinstance(default, bool):
+        if key in COLOR_KEYS:
+            if not isinstance(value, (list, tuple)) or len(value) != 3 or not all(
+                type(channel) in (int, float) and math.isfinite(channel) and 0.0 <= channel <= 1.0
+                for channel in value
+            ):
+                raise ValueError(f"{key} 需要三个 0 到 1 之间的 RGB 分量")
+            value = tuple(float(channel) for channel in value)
+        elif isinstance(default, bool):
             if not isinstance(value, bool):
                 raise TypeError(f"{key} 必须为布尔值")
         elif isinstance(default, str):

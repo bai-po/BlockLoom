@@ -15,5 +15,14 @@
   ],
   "derivation": "Only requested authored parser node groups and their native dependencies; identity metadata added. No Crafter Python business code, objects, handlers or material settings imported.",
   "attribution": "Crafter 0.9.8, user-provided archive",
-  "license_notice": "No separate license document was included in the supplied archive."
+  "license_notice": "No separate license document was included in the supplied archive.",
+  "parallax": {
+    "source_archive": "Crafter-0.9.9-20261113.zip",
+    "archive_sha256": "71b1d69608ab5e7791cd517a4c770665cdee0421a00207506c28f816190270f2",
+    "source_entry": "addons/Crafter/defaults/append.blend",
+    "source_entry_sha256": "662845780540b81a91fe534ccf9cc0555e0d1063592ffb63104aac3c811d33e4",
+    "derived_file": "crafter_parallax.blend",
+    "derived_sha256": "a753c7ca3affadfb82512daf5edda1552e6455ec5bf30ab3ed87425e4aecd3d1",
+    "derivation": "Native Crafter projection, 30 height samples and three binary refinements. Depth and sprite frame mapping exposed as inputs."
+  }
 }

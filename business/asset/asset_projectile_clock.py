@@ -399,11 +399,14 @@ def _consumers(scene, root, clock):
     bundle = {clock, clock.data, group}
     require_owned(root, bundle)
     consumers = []
+    from .asset_fireworks import TAIL_MODIFIER
+
     for obj in root.children_recursive:
-        if obj == clock or not obj.get("oxal_mc_studio_native_particle_kind"):
+        tail = obj == root.get("blockloom_firework_emitter") and obj.modifiers.get(TAIL_MODIFIER)
+        if obj == clock or not (obj.get("oxal_mc_studio_native_particle_kind") or tail):
             continue
         for modifier in obj.modifiers:
-            if modifier.type != "NODES":
+            if modifier.type != "NODES" or (tail and modifier != tail):
                 continue
             tree = modifier.node_group
             info = tree.nodes.get(INFO)

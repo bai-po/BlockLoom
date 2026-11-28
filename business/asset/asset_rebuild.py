@@ -65,7 +65,11 @@ def _key(obj, *, textures=True):
     if textures and obj.type == "MESH":
         values.append(tuple(slot.material.get("oxal_mc_studio_texture_key","") if slot.material else "" for slot in obj.material_slots))
     if obj.get("oxal_mc_studio_effect_geometry"):
-        values.append(tuple((p,i,e) for p,i,_,e,_ in rigs.driver_records(obj)))
+        launch_emitter = obj.get("oxal_mc_studio_model_part") == "烟花发射器" and len(obj.particle_systems) == 1
+        # This exact native emitter moved its visibility gate to the sprite
+        # material. Match the emitter so its ParticleSettings and cache survive.
+        values.append(tuple((p,i,e) for p,i,_,e,_ in rigs.driver_records(obj)
+                            if not (launch_emitter and p in {"hide_render", "hide_viewport"})))
     return tuple(values)
 
 
@@ -141,6 +145,14 @@ def _animated_channels(owner):
             for curve in action_fcurves(source.action,slot=getattr(source,"action_slot",None))}
 
 
+def _extended_firework_stage(current, incoming, bone):
+    from .asset_projectiles import STAGE_BONE
+    return (bone == STAGE_BONE and current.get("oxal_mc_studio_library_identifier") == "minecraft:firework_rocket"
+            and incoming.get("blockloom_firework_launch_schema", 0) >= 1
+            and any(s.get("bone") == bone and (s["min"],s["max"]) == (0,3)
+                    for s in json.loads(current.get("oxal_mc_studio_state_controls","[]"))))
+
+
 def _animation_preflight(root,staged,mapping):
     """An unchanged Action ID is insufficient if its native provider changes.
 
@@ -161,6 +173,9 @@ def _animation_preflight(root,staged,mapping):
                 if (previous_control is None or (previous_control["min"], previous_control["max"]) == (spec["min"], spec["max"])):
                     continue
                 bone = previous_control.get("bone", "控制 · " + previous_control["label"])
+                if (_extended_firework_stage(current,incoming,bone)
+                        and (previous_control["min"],previous_control["max"],spec["min"],spec["max"]) == (0,3,0,4)):
+                    continue
                 paths = {'pose.bones[' + json.dumps(bone, ensure_ascii=ascii_only) + '].location' for ascii_only in (False, True)}
                 conflicts.update((current.name, path) for path, axis in _animated_channels(current) if path in paths and axis == 0)
     if root != mapping.get(staged,staged):
@@ -279,7 +294,9 @@ def _pose_snapshot(rig):
     return {pose.name:{"matrix":pose.matrix_basis.copy(),"shape":pose.custom_shape,"properties":_value(dict(pose.items())),"bone_properties":_value(dict(pose.bone.items())),
                        "rotation_mode":pose.rotation_mode,"locks":(tuple(pose.lock_location),tuple(pose.lock_rotation),tuple(pose.lock_scale)),
                        "shape_scale":tuple(pose.custom_shape_scale_xyz),"shape_rotation":tuple(pose.custom_shape_rotation_euler),
-                       "shape_translation":tuple(pose.custom_shape_translation)} for pose in rig.pose.bones}
+                        "shape_translation":tuple(pose.custom_shape_translation),
+                        "shape_bone_size":pose.use_custom_shape_bone_size,
+                        "shape_wire_width":pose.custom_shape_wire_width} for pose in rig.pose.bones}
 
 
 def _value(value):
@@ -309,8 +326,26 @@ def _constraint(source,pose,mapping):
         setattr(target,prop.identifier,value)
 
 
-def _rig_publish(target,source,mapping,previous):
+def _rig_publish(target,source,mapping,previous,*,variant_state=None):
+    from . import asset_mining, asset_projectiles
+
     literal_controls={spec.get("bone") for spec in json.loads(source.get("oxal_mc_studio_state_controls","[]"))}
+    state_bones = set()
+    if variant_state:
+        animated = _animated_channels(target)
+        if target.animation_data:
+            animated.update((curve.data_path, curve.array_index) for curve in target.animation_data.drivers)
+        for spec in json.loads(source.get("oxal_mc_studio_state_controls", "[]")):
+            prop = spec["property"]
+            if not prop.startswith("状态 · ") or prop.removeprefix("状态 · ") not in variant_state:
+                continue
+            bone = target.pose.bones.get(spec.get("bone", "控制 · " + spec["label"]))
+            if bone is not None:
+                path = bone.path_from_id("location")
+                if (path, 0) not in animated:
+                    state_bones.add(bone.name)
+    if source.get("blockloom_firework_launch_schema") or source.get("blockloom_firework_schema"):
+        literal_controls.add("发射拖尾方向")
     missing = set(previous)-set(source.pose.bones.keys())
     if missing and target.animation_data:
         animation = target.animation_data
@@ -356,6 +391,13 @@ def _rig_publish(target,source,mapping,previous):
             for field in fields:
                 expected = getattr(constraint,field,None)
                 actual = getattr(existing,field,None)
+                # The fifth firework detent extends the original track by one
+                # step. Existing keys and the first four stops keep their X.
+                if (field == "max_x" and constraint.type == "LIMIT_LOCATION"
+                        and _extended_firework_stage(target, source, staged_pose.name)
+                        and isinstance(actual, float) and isinstance(expected, float)
+                        and abs(actual - .35) < 1e-6 and abs(expected - .35*4/3) < 1e-6):
+                    continue
                 if isinstance(expected,(int,float)) and isinstance(actual,(int,float)):
                     equal = abs(expected-actual)<1e-6
                 else:
@@ -375,6 +417,8 @@ def _rig_publish(target,source,mapping,previous):
         pose.custom_shape_scale_xyz = staged.custom_shape_scale_xyz
         pose.custom_shape_rotation_euler = staged.custom_shape_rotation_euler
         pose.custom_shape_translation = staged.custom_shape_translation
+        pose.use_custom_shape_bone_size = staged.use_custom_shape_bone_size
+        pose.custom_shape_wire_width = staged.custom_shape_wire_width
         pose.lock_location,pose.lock_rotation,pose.lock_scale = staged.lock_location,staged.lock_rotation,staged.lock_scale
         for key,value in staged.items():
             pose[key] = value
@@ -389,24 +433,37 @@ def _rig_publish(target,source,mapping,previous):
             prior = previous[pose.name]
             pose.rotation_mode = prior["rotation_mode"]
             pose.matrix_basis = prior["matrix"]
+            if pose.name in state_bones:
+                pose.location.x = staged.location.x
             from .asset_projectiles import restore_control_range
             restore_control_range(target, source, pose, prior)
             pose.lock_location,pose.lock_rotation,pose.lock_scale = prior["locks"]
             # The first Beta generated a flat master for banners. Replace only
             # that exact owned template; keep actual user custom shapes.
-            legacy_banner_shape = False
+            legacy_master_shape = False
             shape = prior["shape"]
-            if pose.name == "总控制" and target.get("oxal_mc_studio_library_identifier","").endswith("_banner") and shape is not None and owns(target,shape):
+            identifier = target.get("oxal_mc_studio_library_identifier", "")
+            if (pose.name == "总控制" and (identifier.endswith("_banner") or identifier in {"minecraft:pointed_dripstone", "minecraft:icicle"})
+                    and shape is not None and owns(target, shape)):
                 points = [(-.2,0,0),(.2,0,0),(0,-.2,0),(0,.2,0),(-.14,-.14,0),(.14,-.14,0),(.14,.14,0),(-.14,.14,0)]
                 edges = [(0,1),(2,3),(4,5),(5,6),(6,7),(7,4)]
-                legacy_banner_shape = (shape.type == "MESH" and len(shape.data.vertices) == len(points)
+                legacy_master_shape = (shape.type == "MESH" and len(shape.data.vertices) == len(points)
                                        and [tuple(edge.vertices) for edge in shape.data.edges] == edges
                                        and all((vertex.co-Vector(point)).length<1e-6 for vertex,point in zip(shape.data.vertices,points,strict=True)))
-            if prior["shape"] is not None and not legacy_banner_shape:
+            aligned_firework = source.get("blockloom_firework_controls_aligned") and not target.get("blockloom_firework_controls_aligned")
+            if pose.name == asset_projectiles.STAGE_BONE and source.get("blockloom_firework_order") and not target.get("blockloom_firework_order"):
+                old_step = asset_projectiles.STAGE_STEP
+                index = min(4, max(0, round(pose.location.x / old_step)))
+                pose.location.x = (0, 1, 3, 4, 2)[index] * old_step
+            if (prior["shape"] is not None and not legacy_master_shape
+                    and not (aligned_firework and pose.name in {asset_projectiles.STAGE_BONE, "烟花形状", "粒子时长", "范围半径", "粒子大小"})):
                 pose.custom_shape = prior["shape"]
                 pose.custom_shape_scale_xyz = prior["shape_scale"]
                 pose.custom_shape_rotation_euler = prior["shape_rotation"]
                 pose.custom_shape_translation = prior["shape_translation"]
+                if pose.name != asset_mining.BONE:
+                    pose.use_custom_shape_bone_size = prior["shape_bone_size"]
+                pose.custom_shape_wire_width = prior["shape_wire_width"]
         for constraint in staged.constraints:
             _constraint(constraint,pose,mapping)
     rigs.install_drivers(target,_mapped_records(source,mapping))
@@ -504,6 +561,11 @@ def _materials(transaction,root,old_obj,new_obj,cache,enchanted):
             result = bridge_gui(transaction, root, result, staged)
             from .asset_projectiles import bridge_material
             result = bridge_material(transaction, root, result, staged)
+            from .asset_fireworks import bridge_material as bridge_firework_material
+
+            result = bridge_firework_material(transaction, root, result, staged)
+            from .asset_banner_patterns import bridge as bridge_banner
+            result = bridge_banner(transaction, result, staged)
             if enchantment.inspect(result) or variant_glint or enchantment.inspect(previous):
                 result = assets._set_glint(transaction,root,result)
             cache[lookup] = result
@@ -611,13 +673,29 @@ def rebuild(scene,root,options,*,repair=False):
     destination,old_objects = assets._rebuild_target(scene,root)
     image_root = (root.type == "MESH" and root.get("oxal_mc_studio_image_root_schema") == 1
                   and root[assets.IDENTIFIER].startswith("image:"))
+    mesh_root = assets.is_mesh_root(root)
     old_rig = contracts.control_rig(root)
     old_pose = _pose_snapshot(old_rig)
+    keep_old_firework_order = False
+    if root.get("blockloom_firework_launch_schema") and not root.get("blockloom_firework_order"):
+        from .asset_projectiles import STAGE_BONE
+
+        stage = old_rig.pose.bones.get(STAGE_BONE) if old_rig else None
+        if stage is not None:
+            path = stage.path_from_id("location")
+            animation = old_rig.animation_data
+            escaped = 'pose.bones[' + json.dumps(STAGE_BONE) + '].location'
+            keep_old_firework_order = (any((item, 0) in _animated_channels(old_rig) for item in {path, escaped})
+                                       or bool(animation and any(animation.drivers.find(item, index=0)
+                                                                 for item in {path, escaped})))
     parameters = {"state":options.get("state",json.loads(root.get("oxal_mc_studio_block_state","{}"))),
                   "shape":options.get("shape",root.get("oxal_mc_studio_shape",0)),"special":root.get("oxal_mc_studio_special",False),
                   "complete_structure":options.get("complete_structure",root.get("oxal_mc_studio_complete_structure",True)),
                   "spawn_entity":options.get("spawn_entity",root.get("oxal_mc_studio_spawn_entity","pig")),
-                  "pack_digest":root.get("oxal_mc_studio_pack_digest","")}
+                   "pack_digest":root.get("oxal_mc_studio_pack_digest",""),
+                   "_legacy_firework_order": keep_old_firework_order}
+    if root.get(assets.IDENTIFIER) == "blockloom:mining_block":
+        parameters["_keep_legacy_mining_block"] = not root.get("blockloom_mining_transparent_overlay")
     particle_tool=assets.asset_extensions.particles_module(root)
     if particle_tool is not None:
         parameters["particles_window"]=(options["particles_window"] if "particles_window" in options else particle_tool.request(scene,root,options))
@@ -678,8 +756,21 @@ def rebuild(scene,root,options,*,repair=False):
         )
 
         prepare_base_frame(transaction, staged)
+        if root.get("blockloom_item_mesh_root"):
+            body = assets._plain_item_body(transaction, staged)
+            if body is None:
+                raise ValueError("新形态需要独立控制层级，请作为新实例导入")
+            body.data.transform(body.matrix_parent_inverse @ body.matrix_basis)
+        from . import asset_mining
+
+        mining_rig = None
+        if root.get(asset_mining.MARK) or options.get("mining_cracks"):
+            mining_rig = asset_mining.attach(transaction, scene, collection, staged, materials=False)
         following = tuple(staged.children_recursive)
         mapping,retired,fresh = _pairs(old_objects,following)
+        from . import asset_armor
+
+        armor_cleanup = asset_armor.legacy_cleanup(root, staged, mapping, _animated_channels)
         from . import asset_slot_states
 
         asset_slot_states.upgrade_pairs(root, mapping, retired, fresh)
@@ -689,8 +780,8 @@ def rebuild(scene,root,options,*,repair=False):
         from .asset_arrow_bake import preserved_objects
         for cached in preserved_objects(root):
             retired.discard(cached)
-        helper = root.type != staged.type and not image_root
-        if image_root and not any(old == root and new.type == "MESH" for new, old in mapping.items()):
+        helper = root.type != staged.type and not mesh_root
+        if mesh_root and not any(old == root and new.type == "MESH" for new, old in mapping.items()):
             raise ValueError("图片根网格无法对应本次源几何，未覆盖")
         if helper and root.type == "EMPTY" and staged.type == "ARMATURE" and old_rig is not None:
             mapping[staged] = old_rig
@@ -751,13 +842,15 @@ def rebuild(scene,root,options,*,repair=False):
                 if previous is None and "oxal_mc_studio_native_state" in new and len(initial_bodies) == 1:
                     previous = initial_bodies[0]
                 _materials(transaction,root,previous,new,cache,enchanted)
+        if mining_rig is not None:
+            asset_mining.apply_materials(transaction, scene, staged, asset_mining._sources(staged), mining_rig)
         old_props = _value(dict(root.items()))
         data_snapshots = {obj:obj.data for obj in (root,*old_objects)}
         slot_snapshots = {obj: tuple((slot.link, slot.material) for slot in obj.material_slots)
                           for obj in data_snapshots if obj.type == "MESH"}
-        driver_snapshots = {obj:rigs.driver_records(obj) for obj in (root,*old_objects) if not (image_root and obj == root)}
+        driver_snapshots = {obj:rigs.driver_records(obj) for obj in (root,*old_objects) if not (mesh_root and obj == root)}
         root_drivers = None
-        if image_root:
+        if mesh_root:
             root_drivers = drivers.capture(root)
         parent_snapshots = {obj:(obj.parent,obj.parent_type,obj.parent_bone,obj.matrix_parent_inverse.copy(),obj.matrix_basis.copy()) for obj in old_objects}
         object_properties = {obj: _value(dict(obj.items())) for obj in old_objects}
@@ -769,7 +862,7 @@ def rebuild(scene,root,options,*,repair=False):
                         slot.link = link
                         if link == "OBJECT":
                             slot.material = material
-                if image_root and obj == root:
+                if mesh_root and obj == root:
                     drivers.restore(root, root_drivers)
                 else:
                     rigs.install_drivers(obj,driver_snapshots[obj])
@@ -784,6 +877,8 @@ def rebuild(scene,root,options,*,repair=False):
                         pose.custom_shape_scale_xyz = values["shape_scale"]
                         pose.custom_shape_rotation_euler = values["shape_rotation"]
                         pose.custom_shape_translation = values["shape_translation"]
+                        pose.use_custom_shape_bone_size = values["shape_bone_size"]
+                        pose.custom_shape_wire_width = values["shape_wire_width"]
                         for key in tuple(pose.keys()):
                             if key not in values["properties"]:
                                 del pose[key]
@@ -805,16 +900,28 @@ def rebuild(scene,root,options,*,repair=False):
                 root[key] = value
         transaction.on_rollback(rollback)
         publish_plant_bounds(transaction, root, staged, mapping)
+        firework_markers = {"blockloom_firework_order", "blockloom_firework_controls_aligned", "blockloom_firework_launch_schema"}
         for key,value in staged.items():
+            if key in firework_markers:
+                continue
             if key not in root and key not in {ASSET_ID,INSTANCE,"oxal_mc_studio_owned_data","oxal_mc_studio_owned_root_uid"}:
                 root[key] = mapping.get(value,value) if isinstance(value,bpy.types.ID) else _value(value)
+                if staged.get("blockloom_firework_launch_schema") and key in json.loads(staged.get("oxal_mc_studio_effect_fields","[]")):
+                    root.id_properties_ui(key).update_from(staged.id_properties_ui(key))
+        if staged.get("blockloom_firework_launch_schema") and "blockloom_firework_launch_schema" not in old_props:
+            root["oxal_mc_studio_effect_fields"] = staged["oxal_mc_studio_effect_fields"]
+            if root.get("oxal_mc_studio_library_identifier") == "minecraft:firework_rocket":
+                phase_ui = root.id_properties_ui("阶段").as_dict()
+                transaction.on_rollback(lambda: root.id_properties_ui("阶段").update(**phase_ui))
+                root.id_properties_ui("阶段").update(max=4,soft_max=4)
         if staged.get(asset_slot_states.SCHEMA) == 1 and asset_slot_states.PROPERTY not in old_props:
             phase_ui = cast(Any, staged.id_properties_ui(asset_slot_states.PROPERTY)).as_dict()
             root.id_properties_ui(asset_slot_states.PROPERTY).update(**phase_ui)
         if helper:
             root["oxal_mc_studio_control_rig"] = staged
         elif staged.type == "ARMATURE":
-            _rig_publish(mapping[staged],staged,mapping,old_pose)
+            _rig_publish(mapping[staged], staged, mapping, old_pose, variant_state=options.get("state"))
+        retired_launch_modifier = None
         for new,old in tuple(mapping.items()):
             if new == staged:
                 continue
@@ -838,6 +945,20 @@ def rebuild(scene,root,options,*,repair=False):
                             slot.material = material
                 if old != root and root.get("oxal_mc_studio_presentation_context") != "slot":
                     rigs.install_drivers(old,_mapped_records(new,mapping))
+                if new == staged.get("blockloom_firework_emitter"):
+                    from .asset_fireworks import restore_native_emitter
+
+                    launch_modifier = restore_native_emitter(transaction, old, new, root)
+                    if launch_modifier is not None:
+                        retired_launch_modifier = old, launch_modifier
+                    if root.get("blockloom_firework_launch_schema") == 1:
+                        prior_visibility = old.hide_viewport, old.hide_render
+
+                        def restore_emitter(obj=old, visibility=prior_visibility):
+                            obj.hide_viewport, obj.hide_render = visibility
+
+                        transaction.on_rollback(restore_emitter)
+                        old.hide_viewport = old.hide_render = False
             else:
                 rigs.install_drivers(old,_mapped_records(new,mapping))
             if old != root and not (new.get("oxal_mc_studio_representation") and old.type == "EMPTY"):
@@ -858,10 +979,24 @@ def rebuild(scene,root,options,*,repair=False):
             collection.objects.unlink(staged)
         for obj, basis in slot_matrices.items():
             obj.matrix_basis = basis
+        if armor_cleanup:
+            previous_display = root.empty_display_type, root.empty_display_size
+
+            def restore_armor_display():
+                root.empty_display_type, root.empty_display_size = previous_display
+
+            transaction.on_rollback(restore_armor_display)
+            root.empty_display_type, root.empty_display_size = staged.empty_display_type, staged.empty_display_size
+            for old, new, _modifier in armor_cleanup:
+                old.matrix_basis = new.matrix_basis
         for key,value in staged.items():
-            if (key not in old_props or key in {FRAME,"oxal_mc_studio_block_state","oxal_mc_studio_shape","oxal_mc_studio_complete_structure","oxal_mc_studio_state_controls","oxal_mc_studio_spawn_entity","oxal_mc_studio_projectile_schema","资产部件","骨骼控件","内部书本骨架"}) and key not in {ASSET_ID,INSTANCE,"oxal_mc_studio_owned_data","oxal_mc_studio_owned_root_uid"}:
+            if (key not in old_props or key in firework_markers or key in {FRAME,"oxal_mc_studio_block_state","oxal_mc_studio_shape","oxal_mc_studio_complete_structure","oxal_mc_studio_state_controls","oxal_mc_studio_spawn_entity","oxal_mc_studio_projectile_schema","资产部件","骨骼控件","内部书本骨架"}) and key not in {ASSET_ID,INSTANCE,"oxal_mc_studio_owned_data","oxal_mc_studio_owned_root_uid"}:
                 root[key] = mapping.get(value,value) if isinstance(value,bpy.types.ID) else value
         root[VERSION] = assets.RESOURCE_VERSION
+        if staged.get("blockloom_button_mount_controls"):
+            root["blockloom_button_mount_controls"] = staged["blockloom_button_mount_controls"]
+        if "oxal_mc_studio_banner_color" in staged:
+            root["oxal_mc_studio_banner_color"] = staged["oxal_mc_studio_banner_color"]
         _remap_created(transaction,mapping)
         asset_rope.publish_repair(rope_plan, mapping)
         for temporary in mapping:
@@ -896,6 +1031,11 @@ def rebuild(scene,root,options,*,repair=False):
             if isinstance(item, bpy.types.Image):
                 transaction.image_paths.prepare(item)
         transaction.seal()
+        if retired_launch_modifier is not None:
+            emitter, modifier = retired_launch_modifier
+            emitter.modifiers.remove(modifier)
+        for old, _new, modifier in armor_cleanup:
+            old.modifiers.remove(modifier)
         if removed:
             require_owned(root,removed)
             bpy.data.batch_remove(ids=live_ids(removed))

@@ -177,8 +177,8 @@ def card_layout(context, *, origin=None):
         return 1.0, []
     collapsed = panel == "COLLAPSED" if role_page else opened and wm.blockloom_workbench_collapsed
     sections = () if collapsed else _sections(context, page, target)
-    offset = viewport_pose.offset(rig) if role_page else wm.blockloom_character_offset
-    if role_page and rig and wm.blockloom_character_drag == str(rig.session_uid):
+    offset = viewport_pose.offset(rig, default=None) if rig is not None else wm.blockloom_character_offset
+    if rig is not None and wm.blockloom_character_drag == str(rig.session_uid):
         offset = wm.blockloom_character_preview_offset
     scale, cells = card.arrange(context, page=page, collapsed=collapsed, sections=sections,
                                 follow=follow, origin=origin,

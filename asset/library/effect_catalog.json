@@ -1,6 +1,621 @@
 {
   "entries": [
-    {"identifier": "oxal:lightning", "label": "雷电效果", "categories": ["tools_and_utilities"]},
-    {"identifier": "oxal:riptide", "label": "激流双层旋壳（独立粒子）", "categories": ["tools_and_utilities"]}
+    {
+      "identifier": "oxal:lightning",
+      "label": "雷电效果",
+      "categories": [
+        "weather"
+      ],
+      "preview": "block/lightning_rod"
+    },
+    {
+      "identifier": "oxal:riptide",
+      "label": "激流双层旋壳（独立粒子）",
+      "categories": [
+        "equipment"
+      ],
+      "preview": "item/trident"
+    },
+    {
+      "identifier": "oxal:fireworks",
+      "label": "烟花粒子（新增）",
+      "categories": [
+        "basic",
+        "emitter"
+      ],
+      "icon": "preview/particles/fireworks.png"
+    },
+    {
+      "identifier": "oxal:v14_sparkle",
+      "label": "漂浮闪烁",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/glitter_3"
+    },
+    {
+      "identifier": "oxal:v14_splash_potion",
+      "label": "喷溅型药水",
+      "categories": [
+        "magic"
+      ],
+      "preview": "item/splash_potion"
+    },
+    {
+      "identifier": "oxal:v14_spray_potion",
+      "label": "喷雾型药水",
+      "categories": [
+        "magic"
+      ],
+      "preview": "item/lingering_potion"
+    },
+    {
+      "identifier": "oxal:v14_potion_cloud",
+      "label": "药水云",
+      "categories": [
+        "magic"
+      ],
+      "preview": "particle/spell_3"
+    },
+    {
+      "identifier": "oxal:v14_rising_splash",
+      "label": "上浮水花",
+      "categories": [
+        "water"
+      ],
+      "preview": "particle/bubble"
+    },
+    {
+      "identifier": "oxal:v14_scattered_splash",
+      "label": "零散水花",
+      "categories": [
+        "water"
+      ],
+      "preview": "particle/splash_1"
+    },
+    {
+      "identifier": "oxal:v14_heart",
+      "label": "爱心",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/heart"
+    },
+    {
+      "identifier": "oxal:v14_generic",
+      "label": "普通粒子",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/generic_1"
+    },
+    {
+      "identifier": "oxal:v14_arrow_trail",
+      "label": "弓箭拖尾",
+      "categories": [
+        "combat"
+      ],
+      "preview": "item/arrow"
+    },
+    {
+      "identifier": "oxal:v14_wind_burst",
+      "label": "风弹爆炸",
+      "categories": [
+        "combat"
+      ],
+      "preview": "particle/gust_4"
+    },
+    {
+      "identifier": "oxal:v14_item_spray",
+      "label": "物品喷射",
+      "categories": [
+        "physics"
+      ],
+      "preview": "item/bread"
+    },
+    {
+      "identifier": "oxal:v14_explosion",
+      "label": "MC爆炸",
+      "categories": [
+        "combat"
+      ],
+      "preview": "particle/explosion_2"
+    },
+    {
+      "identifier": "oxal:v14_item_fragments",
+      "label": "物品破碎",
+      "categories": [
+        "physics"
+      ],
+      "preview": "item/brick"
+    },
+    {
+      "identifier": "oxal:v14_speed_lines",
+      "label": "速度线",
+      "categories": [
+        "physics"
+      ],
+      "preview": "particle/critical_hit"
+    },
+    {
+      "identifier": "oxal:v14_cherry_petals",
+      "label": "樱花落英",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/cherry_3"
+    },
+    {
+      "identifier": "oxal:v14_embers",
+      "label": "漫天火星",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/flame"
+    },
+    {
+      "identifier": "oxal:v14_smoke",
+      "label": "浓烟",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/big_smoke_3"
+    },
+    {
+      "identifier": "oxal:v14_leaves",
+      "label": "树叶掉落",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/leaf_3"
+    },
+    {
+      "identifier": "oxal:v14_bubble_column",
+      "label": "气泡柱",
+      "categories": [
+        "water"
+      ],
+      "preview": "particle/bubble_white"
+    },
+    {
+      "identifier": "oxal:v14_burst_bubbles",
+      "label": "破碎气泡(Cycles)",
+      "categories": [
+        "water"
+      ],
+      "preview": "particle/bubble_pop_1"
+    },
+    {
+      "identifier": "oxal:v14_running_dirt",
+      "label": "奔跑泥土粒子",
+      "categories": [
+        "environment"
+      ],
+      "preview": "block/dirt"
+    },
+    {
+      "identifier": "oxal:v14_enchant_runes",
+      "label": "附魔台符文",
+      "categories": [
+        "magic"
+      ],
+      "preview": "block/enchanting_table_top"
+    },
+    {
+      "identifier": "oxal:spores",
+      "label": "孢子花飘散粒子",
+      "categories": [
+        "environment"
+      ],
+      "preview": "block/spore_blossom"
+    },
+    {
+      "identifier": "oxal:java_note",
+      "label": "音符（新增）",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/note",
+      "speed_z": 3.8,
+      "color": "59e900",
+      "acceleration": 0,
+      "life_ticks": 6,
+      "diameter": 0.2,
+      "spread": 0.02,
+      "rate": 3,
+      "scatter": 0.02,
+      "icon": "preview/particles/note.png"
+    },
+    {
+      "identifier": "oxal:java_angry_villager",
+      "label": "村民愤怒（新增）",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/angry",
+      "speed_z": 0.28,
+      "color": "ffffff",
+      "acceleration": 0,
+      "life_ticks": 15,
+      "diameter": 0.27,
+      "spread": 0.38,
+      "rate": 2,
+      "scatter": 0.08,
+      "icon": "preview/particles/angry_villager.png"
+    },
+    {
+      "identifier": "oxal:java_happy_villager",
+      "label": "村民高兴（新增）",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/glint",
+      "speed_z": 0.17,
+      "color": "ffffff",
+      "acceleration": 0,
+      "life_ticks": 14,
+      "diameter": 0.16,
+      "spread": 0.85,
+      "rate": 10,
+      "scatter": 0.4,
+      "icon": "preview/particles/happy_villager.png"
+    },
+    {
+      "identifier": "oxal:java_nautilus",
+      "label": "鹦鹉螺（新增）",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/nautilus",
+      "speed_z": -0.45,
+      "color": "ffffff",
+      "acceleration": 1,
+      "life_ticks": 35,
+      "diameter": 0.08,
+      "spread": 1.2,
+      "rate": 14,
+      "scatter": 0.16,
+      "icon": "preview/particles/nautilus.png"
+    },
+    {
+      "identifier": "oxal:java_enchanted_hit",
+      "label": "魔法暴击（新增）",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/enchanted_hit",
+      "speed_z": 0.55,
+      "color": "b77aff",
+      "acceleration": 8,
+      "life_ticks": 8,
+      "diameter": 0.13,
+      "spread": 0.7,
+      "rate": 22,
+      "scatter": 1.1,
+      "icon": "preview/particles/enchanted_hit.png"
+    },
+    {
+      "identifier": "oxal:java_glow",
+      "label": "微光（新增）",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/glow",
+      "speed_z": 0.1,
+      "color": "99ffcc",
+      "acceleration": 0,
+      "life_ticks": 22,
+      "diameter": 0.12,
+      "spread": 1.2,
+      "rate": 7,
+      "scatter": 0.18,
+      "icon": "preview/particles/glow.png"
+    },
+    {
+      "identifier": "oxal:java_electric_spark",
+      "label": "电火花（新增）",
+      "categories": [
+        "basic"
+      ],
+      "preview": "particle/glow",
+      "speed_z": 0.65,
+      "color": "ffe6ff",
+      "acceleration": 0,
+      "life_ticks": 7,
+      "diameter": 0.12,
+      "spread": 0.7,
+      "rate": 17,
+      "scatter": 0.8,
+      "icon": "preview/particles/electric_spark.png"
+    },
+    {
+      "identifier": "oxal:java_ash",
+      "label": "灰烬（新增）",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/generic_0",
+      "speed_z": -0.32,
+      "color": "525255",
+      "acceleration": 0,
+      "life_ticks": 60,
+      "diameter": 0.048,
+      "spread": 2.8,
+      "rate": 5,
+      "scatter": 0.16,
+      "icon": "preview/particles/ash.png"
+    },
+    {
+      "identifier": "oxal:java_white_ash",
+      "label": "白灰（新增）",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/generic_0",
+      "speed_z": -0.65,
+      "color": "cccbd4",
+      "acceleration": 0,
+      "life_ticks": 60,
+      "diameter": 0.065,
+      "spread": 2.8,
+      "rate": 6,
+      "scatter": 0.25,
+      "icon": "preview/particles/white_ash.png"
+    },
+    {
+      "identifier": "oxal:java_crimson_spore",
+      "label": "绯红孢子（新增）",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/generic_0",
+      "speed_z": -0.3,
+      "color": "e66680",
+      "acceleration": 0,
+      "life_ticks": 45,
+      "diameter": 0.055,
+      "spread": 2.1,
+      "rate": 6,
+      "scatter": 0.15,
+      "icon": "preview/particles/crimson_spore.png"
+    },
+    {
+      "identifier": "oxal:java_warped_spore",
+      "label": "诡异孢子（新增）",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/generic_0",
+      "speed_z": -0.45,
+      "color": "1a1a4d",
+      "acceleration": 0,
+      "life_ticks": 55,
+      "diameter": 0.065,
+      "spread": 2.1,
+      "rate": 6,
+      "scatter": 0.12,
+      "icon": "preview/particles/warped_spore.png"
+    },
+    {
+      "identifier": "oxal:java_firefly",
+      "label": "萤火虫（新增）",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/firefly",
+      "speed_z": 0.03,
+      "color": "fff894",
+      "acceleration": 0,
+      "life_ticks": 52,
+      "diameter": 0.065,
+      "spread": 2.2,
+      "rate": 3,
+      "scatter": 0.23,
+      "icon": "preview/particles/firefly.png"
+    },
+    {
+      "identifier": "oxal:java_falling_water",
+      "label": "滴落的水（新增）",
+      "categories": [
+        "water"
+      ],
+      "preview": "particle/drip_fall",
+      "speed_z": 0,
+      "color": "334dff",
+      "acceleration": 24,
+      "life_ticks": 22,
+      "diameter": 0.072,
+      "spread": 0.04,
+      "rate": 1.8,
+      "scatter": 0,
+      "icon": "preview/particles/falling_water.png"
+    },
+    {
+      "identifier": "oxal:java_falling_dripstone_water",
+      "label": "滴水石水滴（新增）",
+      "categories": [
+        "water"
+      ],
+      "preview": "particle/drip_fall",
+      "speed_z": 0,
+      "color": "334dff",
+      "acceleration": 24,
+      "life_ticks": 22,
+      "diameter": 0.072,
+      "spread": 0.04,
+      "rate": 1.8,
+      "scatter": 0,
+      "icon": "preview/particles/falling_dripstone_water.png"
+    },
+    {
+      "identifier": "oxal:java_falling_lava",
+      "label": "滴落的熔岩（新增）",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/drip_fall",
+      "speed_z": 0,
+      "color": "ff4915",
+      "acceleration": 24,
+      "life_ticks": 22,
+      "diameter": 0.072,
+      "spread": 0.04,
+      "rate": 1.8,
+      "scatter": 0,
+      "icon": "preview/particles/falling_lava.png"
+    },
+    {
+      "identifier": "oxal:java_falling_dripstone_lava",
+      "label": "滴水石熔岩（新增）",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/drip_fall",
+      "speed_z": 0,
+      "color": "ff4915",
+      "acceleration": 24,
+      "life_ticks": 22,
+      "diameter": 0.072,
+      "spread": 0.04,
+      "rate": 1.8,
+      "scatter": 0,
+      "icon": "preview/particles/falling_dripstone_lava.png"
+    },
+    {
+      "identifier": "oxal:java_falling_honey",
+      "label": "滴落的蜂蜜（新增）",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/drip_fall",
+      "speed_z": 0,
+      "color": "947215",
+      "acceleration": 4,
+      "life_ticks": 34,
+      "diameter": 0.072,
+      "spread": 0.04,
+      "rate": 1.8,
+      "scatter": 0,
+      "icon": "preview/particles/falling_honey.png"
+    },
+    {
+      "identifier": "oxal:java_falling_nectar",
+      "label": "花蜜（新增）",
+      "categories": [
+        "environment"
+      ],
+      "preview": "particle/drip_fall",
+      "speed_z": 0,
+      "color": "ebc7b8",
+      "acceleration": 2.8,
+      "life_ticks": 34,
+      "diameter": 0.072,
+      "spread": 0.04,
+      "rate": 1.8,
+      "scatter": 0,
+      "icon": "preview/particles/falling_nectar.png"
+    },
+    {
+      "identifier": "oxal:java_falling_obsidian_tear",
+      "label": "滴落的黑曜石泪（新增）",
+      "categories": [
+        "magic"
+      ],
+      "preview": "particle/drip_fall",
+      "speed_z": 0,
+      "color": "8308e3",
+      "acceleration": 4,
+      "life_ticks": 34,
+      "diameter": 0.072,
+      "spread": 0.04,
+      "rate": 1.8,
+      "scatter": 0,
+      "icon": "preview/particles/falling_obsidian_tear.png"
+    },
+    {
+      "identifier": "oxal:java_wax_on",
+      "label": "涂蜡（新增）",
+      "categories": [
+        "magic"
+      ],
+      "preview": "particle/glow",
+      "speed_z": 0.25,
+      "color": "e88c14",
+      "acceleration": 0,
+      "life_ticks": 24,
+      "diameter": 0.13,
+      "spread": 0.95,
+      "rate": 12,
+      "scatter": 0.6,
+      "icon": "preview/particles/wax_on.png"
+    },
+    {
+      "identifier": "oxal:java_wax_off",
+      "label": "去蜡（新增）",
+      "categories": [
+        "magic"
+      ],
+      "preview": "particle/glow",
+      "speed_z": 0.25,
+      "color": "ffe6ff",
+      "acceleration": 0,
+      "life_ticks": 24,
+      "diameter": 0.13,
+      "spread": 0.95,
+      "rate": 12,
+      "scatter": 0.6,
+      "icon": "preview/particles/wax_off.png"
+    },
+    {
+      "identifier": "oxal:java_scrape",
+      "label": "刮除氧化层（新增）",
+      "categories": [
+        "magic"
+      ],
+      "preview": "particle/glow",
+      "speed_z": 0.25,
+      "color": "60ae91",
+      "acceleration": 0,
+      "life_ticks": 24,
+      "diameter": 0.13,
+      "spread": 0.95,
+      "rate": 12,
+      "scatter": 0.6,
+      "icon": "preview/particles/scrape.png"
+    }
+  ],
+  "original_items": [
+    "torch",
+    "wall_torch",
+    "soul_torch",
+    "soul_wall_torch",
+    "copper_torch",
+    "copper_wall_torch",
+    "redstone_torch",
+    "redstone_wall_torch",
+    "end_rod",
+    "brewing_stand",
+    "spore_blossom",
+    "spawner",
+    "trial_spawner",
+    "sculk_sensor",
+    "calibrated_sculk_sensor",
+    "sculk_shrieker",
+    "enchanting_table",
+    "arrow",
+    "spectral_arrow",
+    "tipped_arrow",
+    "splash_potion",
+    "lingering_potion",
+    "trident",
+    "snowball",
+    "egg",
+    "wind_charge",
+    "firework_rocket",
+    "ice_ball",
+    "jukebox",
+    "note_block",
+    "pointed_dripstone",
+    "icicle"
   ]
 }

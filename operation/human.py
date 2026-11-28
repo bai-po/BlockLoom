@@ -222,20 +222,21 @@ class OXALMCSTUDIO_OT_human_command(Operator):
 
                 legacy = _legacy(context)
                 if legacy is not None:
-                    values: dict[str, Any] = {name: value for name in ("arm_mode", "leg_mode", "name_enabled", "leg_fixed", "foot_fixed")
-                                             if (value := getattr(state, "edit_" + name)) != "MIXED"}
+                    from ..ui.human import _style_snapshot
+
+                    owner, current = _style_snapshot(state)
+                    if state.style_draft_owner == owner:
+                        current.update(json.loads(state.style_draft_values))
+                    values: dict[str, Any] = {name: current[name] for name in ("arm_mode", "leg_mode", "name_enabled", "leg_fixed", "foot_fixed")
+                                             if current[name] != "MIXED"}
                     for name in ("name_enabled", "leg_fixed", "foot_fixed"):
                         if name in values:
                             values[name] = values[name] == "ON"
-                    owner = f"{context.scene.session_uid}:{legacy.rig.session_uid}"
                     if state.style_draft_owner == owner and "red" in json.loads(state.style_draft_values):
                         values["red"] = state.edit_legacy_red
                     options = {"action": "legacy_compat", "target": human_compat.capture(context.scene, legacy),
                                "feature": "basic_settings", "values": values, "parts": []}
                 else:
-                    if any(getattr(state, "edit_" + name) == "MIXED"
-                           for name in ("arm_mode", "leg_mode", "name_enabled", "leg_fixed", "foot_fixed")):
-                        raise ValueError("请为所选人模选择明确的样式与固定状态")
                     options = {"action": "parameters", "instance_id": _root(context)[INSTANCE],
                                "values": {"arm_mode": int(state.edit_arm_mode == "WIDE"),
                                           "leg_mode": int(state.edit_leg_mode == "OFFICIAL"),
@@ -326,6 +327,42 @@ class OXALMCSTUDIO_OT_human_command(Operator):
             human.commands.submit(context.scene.session_uid, options)
         except (ValueError, TypeError, RuntimeError, OSError) as exc:
             self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class OXALMCSTUDIO_OT_apply_human_style(Operator):
+    bl_idname = "oxal_mc_studio.apply_human_style"
+    bl_label = "应用样式与姿态固定"
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return (context.scene is not None and context.mode in {"OBJECT", "POSE"}
+                and mutation_allowed() and not human.commands.busy(context.scene.session_uid))
+
+    def execute(self, context: Any) -> "set[OperatorReturnItems]":
+        try:
+            state = context.window_manager.oxal_mc_studio_human_ui
+            root = _root(context)
+            owner = f"{context.scene.session_uid}:{root.session_uid}"
+            if state.style_draft_owner != owner:
+                return {"FINISHED"}
+            draft = json.loads(state.style_draft_values)
+            enabled = {"arm_mode": "WIDE", "leg_mode": "OFFICIAL",
+                       "name_enabled": "ON", "leg_fixed": "ON", "foot_fixed": "ON"}
+            values = {name: int(value == enabled[name]) for name, value in draft.items()
+                      if name in enabled and value != "MIXED"}
+            from ..business.asset.limb_styles import STYLE_IDS
+            if draft.get("limb_style") in STYLE_IDS:
+                values["limb_style"] = STYLE_IDS.index(draft["limb_style"])
+            if not values:
+                state.style_draft_owner = ""
+                return {"FINISHED"}
+            human.commands.submit(context.scene.session_uid, {"action": "apply_style", "instance_id": root[INSTANCE],
+                                                              "values": values})
+            state.style_draft_owner = ""
+        except (ValueError, RuntimeError) as error:
+            self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         return {"FINISHED"}
 
@@ -645,7 +682,7 @@ class OXALMCSTUDIO_OT_legacy_red_popup(Operator):
         return {"FINISHED"}
 
 
-CLASSES = (OXALMCSTUDIO_OT_human_migrate, OXALMCSTUDIO_OT_human_pick, OXALMCSTUDIO_OT_human_command, OXALMCSTUDIO_OT_human_back_command,
+CLASSES = (OXALMCSTUDIO_OT_human_migrate, OXALMCSTUDIO_OT_human_pick, OXALMCSTUDIO_OT_human_command, OXALMCSTUDIO_OT_apply_human_style, OXALMCSTUDIO_OT_human_back_command,
            OXALMCSTUDIO_OT_legacy_red_popup,
            OXALMCSTUDIO_OT_human_file, OXALMCSTUDIO_OT_human_compat)
 

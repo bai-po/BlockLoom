@@ -77,6 +77,15 @@ def _plant_recipe(root):
 
 def prepare_base_frame(transaction, root):
     """Keep the source 0..1 frame and bottom origin; draw boxes on plants only."""
+    if root.get("blockloom_item_mesh_root") and root.get("oxal_mc_studio_geometry_kind") == "BLOCK":
+        if root.get("oxal_mc_studio_presentation_context") == "world" and not root.get("oxal_mc_studio_pixel_topology"):
+            root[FRAME] = 2
+            if _plant_recipe(root):
+                for obj in (root, *root.children):
+                    if obj.type == "MESH":
+                        obj.show_bounds, obj.display_bounds_type = True, "BOX"
+                        obj[_PLANT] = 1
+        return True
     if _plain_item(root):
         if root not in transaction.ids or any(obj not in transaction.ids for obj in root.children_recursive):
             raise ValueError("物品显示框缺少本次创建来源，未调整已有对象")

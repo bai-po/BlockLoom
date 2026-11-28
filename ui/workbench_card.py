@@ -26,6 +26,7 @@ TITLE = 20
 ARM, LEG, NAME, LEG_FIXED, FOOT_FIXED, WRIST = range(21, 27)
 AUTO, KEY, IK, ROTATE, BODY, BONES = range(27, 33)
 RESTORE = 33
+LIMB_STYLE = 34
 _TABS = ((CHARACTER, "CHARACTER", "角色"), (ENCHANT, "ENCHANT", "附魔"), (TOOLS, "TOOLS", "其他"))
 
 
@@ -34,9 +35,7 @@ def _shader():
     return gpu.shader.from_builtin("UNIFORM_COLOR")
 
 
-@lru_cache(maxsize=128)
-def _rounded(width, height, radius):
-    points = [(width * 0.5, height * 0.5)]
+def _corners(width, height, radius):
     for x, y, start in (
         (width - radius, height - radius, 0),
         (radius, height - radius, 1),
@@ -45,7 +44,14 @@ def _rounded(width, height, radius):
     ):
         for step in range(6):
             angle = (start + step / 5) * pi * 0.5
-            points.append((x + radius * cos(angle), y + radius * sin(angle)))
+            yield x, y, cos(angle), sin(angle)
+
+
+@lru_cache(maxsize=128)
+def _rounded(width, height, radius):
+    points = [(width * 0.5, height * 0.5)]
+    points.extend((x + radius * dx, y + radius * dy)
+                  for x, y, dx, dy in _corners(width, height, radius))
     points.append(points[1])
     return batch_for_shader(_shader(), "TRI_FAN", {"pos": points})
 
@@ -58,6 +64,29 @@ def _fill(x, y, width, height, radius, color):
     try:
         gpu.matrix.translate((x, y, 0))
         _rounded(width, height, min(radius, height * 0.5, width * 0.5)).draw(shader)
+    finally:
+        gpu.matrix.pop()
+
+
+@lru_cache(maxsize=128)
+def _border(width, height, radius, thickness):
+    points = []
+    for x, y, dx, dy in _corners(width, height, radius):
+        for r in (radius, max(0, radius - thickness)):
+            points.append((x + r * dx, y + r * dy))
+    return batch_for_shader(_shader(), "TRI_STRIP", {"pos": points + points[:2]})
+
+
+def _surface(x, y, width, height, radius, scale, fill, edge, opacity):
+    # Font drawing can reset blending between adjacent controls.
+    gpu.state.blend_set("ALPHA")
+    _fill(x, y, width, height, radius, (*fill[:3], opacity))
+    shader = _shader()
+    shader.uniform_float("color", (*edge[:3], 0.72))
+    gpu.matrix.push()
+    try:
+        gpu.matrix.translate((x, y, 0))
+        _border(width, height, radius, scale).draw(shader)
     finally:
         gpu.matrix.pop()
 
@@ -109,9 +138,7 @@ class OXALMCSTUDIO_GT_workbench_card(Gizmo):
                 if style == "handle":
                     continue
                 if style == "card":
-                    _fill(x, y - 2 * scale, w, h, 12 * scale, (0.04, 0.10, 0.08, 0.25))
-                    _fill(x, y, w, h, 12 * scale, EDGE)
-                    _fill(x + scale, y + scale, w - 2 * scale, h - 2 * scale, 11 * scale, PAPER)
+                    _surface(x, y, w, h, 12 * scale, scale, PAPER, EDGE, 0.56)
                     continue
                 if style in {"title", "section"}:
                     color = INK if style == "title" else MUTED
@@ -124,8 +151,7 @@ class OXALMCSTUDIO_GT_workbench_card(Gizmo):
                 current = style == "active"
                 fill = TEAL if current else MINT if part == hovered or style == "tab" else WHITE
                 border = TEAL if current or part == hovered else EDGE
-                _fill(x, y, w, h, 6 * scale, border)
-                _fill(x + scale, y + scale, w - 2 * scale, h - 2 * scale, 5 * scale, fill)
+                _surface(x, y, w, h, 6 * scale, scale, fill, border, 0.85 if current else 0.30)
                 size = (14 if style == "action" else 13) * scale
                 blf.size(0, max(8, round(size)))
                 inset = 12 * scale if style == "action" else max(3 * scale, (w - blf.dimensions(0, label)[0]) * 0.5)
@@ -156,20 +182,20 @@ def arrange(context, *, page, collapsed, sections, follow=None, title=None, orig
     if available < 135 or region.height < 70:
         return 1.0, []
     scale = min(ui_scale, available / 265, region.height / (height + 76))
-    width = min(245 if collapsed else 310 if title else 350, available / scale - 20)
+    width = min(245 if collapsed else 310 if (title or follow is not None) else 350, available / scale - 20)
     rightmost = right - (width + 10) * scale
     highest = region.height - 62 * scale
     wm = context.window_manager
     if follow is not None:
-        lo, hi, head_y = follow
+        lo, _, head_y = follow
         gap = 21 * scale
-        base_x = hi + gap
-        if base_x > rightmost and lo - left > right - hi:
-            base_x = lo - gap - width * scale
+        base_x = max(left + 10 * scale, lo - gap - width * scale)
         base_y = head_y + 30 * scale
         if origin is not None:
             origin.extend((base_x, base_y))
-        dx, dy = offset
+        # Stored drag offsets use the original anchor. Reserve more space for
+        # the character's controls until the user has positioned this panel.
+        dx, dy = (-224 * scale, 0) if offset is None else offset
         x = min(rightmost, max(left + 10 * scale, base_x + dx))
         top = min(highest, max((height + 10) * scale, base_y + dy))
     elif wm.is_property_set("blockloom_workbench_position"):
@@ -177,7 +203,7 @@ def arrange(context, *, page, collapsed, sections, follow=None, title=None, orig
         x = min(rightmost, max(left + 10 * scale, anchor_x))
         top = min(highest, max((height + 10) * scale, anchor_top))
     else:
-        x, top = rightmost, highest
+        x, top = left + 10 * scale, highest
     cells = []
 
     def cell(part, offset, down, w, h, style, text=""):
@@ -212,5 +238,6 @@ def arrange(context, *, page, collapsed, sections, follow=None, title=None, orig
 
 
 def clear_graphics():
+    _border.cache_clear()
     _rounded.cache_clear()
     _shader.cache_clear()

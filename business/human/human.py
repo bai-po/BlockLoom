@@ -1,6 +1,6 @@
 """Independent BaiPo instances with native controls and explicit edit commands.
 
-Identity oxal.human / 2.4.9; NEW_INSTANCE; instance ownership.
+Identity oxal.human / 2.4.14; NEW_INSTANCE; instance ownership.
 Versioned native templates in human_source, pinned by SOURCE.json.
 No plugin driver functions, frame handlers, or playback-time reconstruction.
 """
@@ -49,6 +49,7 @@ from .human_source import (
     root_name,
     skin_image,
     skin_materials,
+    skin_modifier_inputs,
     skin_nodes,
 )
 from .human_state import (
@@ -297,7 +298,7 @@ def _private_materials(root: Any, transaction: AppendTransaction) -> None:
 
 def prepare_skin_shader_repair(transaction, root):
     """Migrate the selected Beta instance without replacing its skin material."""
-    if model_version(root) not in {"2.4.8", "2.4.9"}:
+    if model_version(root) not in {"2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15"}:
         return
     from .human_skin_shader import compact_lid_group, lid_group, validate_lid_faces
 
@@ -410,8 +411,9 @@ def _prepare_controls(root: Any, rig: Any, *, objects: Any = None, material_ids:
                 _drive(obj, attr, root, expr, variables)
             for modifier in obj.modifiers:
                 if (modifier.type == "NODES" and modifier.node_group
+                        and not modifier.name.startswith("分段方块 · ")
                         and not any(modifier.node_group.get(marker) for marker in (
-                            "bp_armor_envelope214", "oxal_mc_studio_enchant_geometry_schema",
+                            "bp_armor_envelope214", "blockloom_armor_rim", "oxal_mc_studio_enchant_geometry_schema",
                             "oxal_mc_studio_enchant_outline_schema", "oxal_mc_studio_solidify_outline_schema"))):
                     for attr in ("show_viewport", "show_render"):
                         _drive(obj, modifier.path_from_id(attr), root, "enabled", {"enabled": part + "_3d"})
@@ -443,7 +445,8 @@ def _prepare_controls(root: Any, rig: Any, *, objects: Any = None, material_ids:
                 expr, variables = "enabled", {"enabled": "layer_enabled"}
             for attr in ("show_viewport", "show_render"):
                 _drive(obj, modifier.path_from_id(attr), root, expr, variables)
-            mapping = {"对外厚度": "outer", "对内厚度": "inner", "随机高低凸出": "random_enabled", "随机系数": "random_factor", "高低比例": "height_ratio", "随机种子": "seed", "中心高外围低": "center_falloff", "中心衰减范围": "center_range"}
+            mapping = {"对外厚度": "outer", "对内厚度": "inner", "随机高低凸出": "random_enabled", "随机系数": "random_factor", "高低比例": "height_ratio", "随机种子": "seed", "中心高外围低": "center_falloff", "中心衰减范围": "center_range",
+                       "贴身距离": "layer_fit", "像素块厚度": "pixel_thickness"}
             for socket in modifier.node_group.interface.items_tree:
                 if getattr(socket, "in_out", "") == "INPUT" and socket.name in mapping:
                     _drive(obj, input_path(modifier, socket.identifier), root, "value", {"value": mapping[socket.name]})
@@ -582,9 +585,20 @@ class HumanTool:
                 scene.collection.children.link(root)
                 _set_ankles(rig, bool(options.get("foot_fixed", False)))
                 _prepare_controls(root, rig)
+                from ..asset.asset_geometry import Creation
+                from .human_face_controls import refine as refine_face
+                with Creation() as face:
+                    refine_face(face, rig, root.all_objects)
+                    for item in face.ids:
+                        tx.track(item)
+                    face.commit()
                 from .human_parts import prune_initial
 
                 prune_initial(root, rig, tx, str(options.get("arm_mode", "SLIM")), str(options.get("leg_mode", "NORMAL")))
+                from ..asset.limb_styles import ensure as ensure_limb_styles
+                ensure_limb_styles(rig, objects=root.all_objects, track=tx.track)
+                from .head_squish import ensure as ensure_head_squish
+                ensure_head_squish(root, rig, tx.track)
                 skin = skin_image(root)
                 if skin:
                     root["oxal_human_default_skin"] = skin
@@ -663,7 +677,7 @@ class HumanTool:
         back_action = (action in {"back_control", "back_control_select"}
                        or action == "parameters" and isinstance(values, dict) and set(values) == {"back_mode"})
         selection_ui = action == "select" and options.get("selection_ui") is True
-        if bpy.context.mode == "POSE" and not back_action and not selection_ui and action not in {"library_list", "library_add", "library_delete"}:
+        if bpy.context.mode == "POSE" and not back_action and not selection_ui and action not in {"apply_style", "library_list", "library_add", "library_delete"}:
             raise ValueError("姿态模式仅支持背饰模式和控制；其它人模操作请切到物体模式")
         if "back_context" in options and not back_action:
             raise ValueError("背饰上下文不能用于其它人模操作")
@@ -719,6 +733,35 @@ class HumanTool:
         root = resolve_human(scene, str(options.get("instance_id", "")))
         _require_instance(root)
         rig = rig_of(root)
+        if action == "apply_style":
+            from ..asset.limb_styles import STYLE
+            from ..asset.segmented_limbs import apply_human_style
+
+            if not isinstance(values, dict) or set(values) - {"arm_mode", "leg_mode", "limb_style", "foot_fixed", "leg_fixed", "name_enabled"}:
+                raise ValueError("人模样式选项无效")
+            fields = dict(values)
+            style = fields.pop("limb_style", None)
+            if style is not None:
+                from ...util.animation_edit import require_property_edit
+
+                if type(style) is not int or style not in (0, 1, 2):
+                    raise ValueError("四肢弯折档位无效")
+                require_property_edit(rig, f'["{STYLE}"]')
+            if fields:
+                if bpy.context.mode == "POSE":
+                    from .human_back import object_mode
+                    with object_mode(root, rig):
+                        self._parameters(root, rig, fields)
+                else:
+                    self._parameters(root, rig, fields)
+            if style is not None:
+                if bpy.context.mode == "POSE":
+                    from .human_back import object_mode
+                    with object_mode(root, rig):
+                        apply_human_style(scene, root, rig, style)
+                else:
+                    apply_human_style(scene, root, rig, style)
+            return "已应用所选人模样式与姿态固定"
         if back_action and (bpy.context.mode == "POSE" or "back_context" in options):
             from .human_back import object_mode
 
@@ -767,9 +810,14 @@ class HumanTool:
             result = prepare(root, rig)
             return "已修复头部闭眼盖片叠面，保留原生眼睛和动画" if result["changed"] else "头部已包含闭眼叠面修订"
         elif action == "repair":
-            from .human_armor import repair
+            from .human_armor import model_uses_leg_plates, repair
 
             repair(root, rig)
+            if model_uses_leg_plates(root) and "blockloom_limb_style" in rig:
+                from ..asset.limb_styles import ensure
+                created = ensure(rig, objects=root.all_objects)
+                if created:
+                    seal_owned(root, created, scene=scene)
         elif action in {"outline_prepare", "outline_remove", "outline_repair"}:
             from . import human_outline
 
@@ -859,6 +907,8 @@ class HumanTool:
             raise ValueError("人模参数无效")
         normalized = {}
         for name, value in values.items():
+            if name in {"layer_fit", "pixel_thickness"} and key(name) not in parameter_owner(root):
+                raise ValueError("请先升级所选人模，再调整二层贴身距离与像素块厚度")
             _, default, minimum, maximum = parameter_spec(name, root)
             if isinstance(default, tuple):
                 if not isinstance(value, (tuple, list)) or len(value) != len(default):
@@ -946,14 +996,9 @@ class HumanTool:
                         for node in skin_nodes(material):
                             changed.append((node, node.image))
                             node.image = image
-                for modifier in obj.modifiers:
-                    if (modifier.type == "NODES" and modifier.node_group
-                            and (modifier.node_group.get("bp_second_layer_geometry")
-                                 or modifier.node_group.get(HEAD_HD_MARKER))):
-                        for socket in modifier.node_group.interface.items_tree:
-                            if getattr(socket, "in_out", "") == "INPUT" and socket.name == "Image":
-                                changed.append(((modifier, socket.identifier), get_input(modifier, socket.identifier)))
-                                set_input(modifier, socket.identifier, image)
+                for modifier, identifier in skin_modifier_inputs(obj):
+                    changed.append(((modifier, identifier), get_input(modifier, identifier)))
+                    set_input(modifier, identifier, image)
             if source:
                 image[OWNER] = root[INSTANCE]
                 image.pack()

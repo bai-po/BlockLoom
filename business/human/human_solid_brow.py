@@ -1,5 +1,6 @@
 """Sixth native face-slider position, solid brow material and bare single-eye diagram."""
 from array import array
+from typing import cast
 
 import bpy
 
@@ -167,7 +168,10 @@ def install(tx,rig,objects):
     board, = [o for o in objects if o.modifiers.get("图示 · 头型与左右眼")]
     if tx.owner:
         from ...util.ownership import require_no_external_users
-        require_no_external_users(bpy.context.scene,tx.owner,(head.data,board.active_material))
+        scene = cast(bpy.types.Scene | None, bpy.context.scene)
+        if scene is None:
+            raise ValueError("缺少当前场景，未修改纯色眉纹")
+        require_no_external_users(scene,tx.owner,(head.data,board.active_material))
     threshold=_rail(tx,rig)
     _expressions(tx,head,rig,threshold)
     _expressions(tx,board,rig,threshold)

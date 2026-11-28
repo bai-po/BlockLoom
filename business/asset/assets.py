@@ -28,7 +28,14 @@ from ...util.resources import (
     resolve_scene,
     resolve_view_layer,
 )
-from . import asset_authored, asset_extensions, asset_rigs, asset_special, asset_states
+from . import (
+    asset_authored,
+    asset_extensions,
+    asset_lighting,
+    asset_rigs,
+    asset_special,
+    asset_states,
+)
 from . import asset_catalog as catalog
 from . import asset_geometry as geometry
 
@@ -77,7 +84,7 @@ def _enchant_geometry_preflight(root):
         from .asset_outline_rebind import RECORD
 
         rebound = root.get(RECORD)
-        if (not root.get("oxal_mc_studio_image_root_schema") or not rebound
+        if (not is_mesh_root(root) or not rebound
                 or rebound.get("schema") != 1 or rebound.get("private_mesh") != root.data):
             raise
         # An explicit rebind adds proven modifier drivers without certifying
@@ -109,11 +116,37 @@ def _stamp_geometry(transaction, root):
     stamp(root, transaction=transaction)
 
 
-def _stamp(transaction, root):
+def _name_asset_material(material, root):
+    identifier = root.get(IDENTIFIER)
+    if not isinstance(identifier, str) or ":" not in identifier:
+        return
+    if identifier.startswith("image:"):
+        full_name = "BlockLoom:" + Path(identifier.removeprefix("image:")).stem
+    else:
+        texture = material.get(geometry.TEXTURE_KEY, "")
+        slot = material.get("blockloom_model_texture_slot", "")
+        full_name = identifier + ("#" + slot if slot else "")
+        if texture:
+            texture_name = texture.rsplit("/", 1)[-1].split(":")[-1]
+            if texture_name != identifier.split(":", 1)[1]:
+                full_name += "~" + texture_name
+    if material.get("Crafter_full_name") != full_name:
+        material.name = full_name
+    material["Crafter_full_name"] = full_name
+
+
+def _stamp(transaction, root, *, geometry_contract=True):
+    opacity_cache = {}
     for item in transaction.ids:
+        if isinstance(item, bpy.types.Material):
+            _name_asset_material(item, root)
+            if root.get("oxal_mc_studio_geometry_kind") == "BLOCK":
+                asset_lighting.configure(item, root.get(IDENTIFIER), opacity_cache)
         item[OWNER_INSTANCE] = root[INSTANCE]
-    from .asset_contracts import stamp
-    stamp(root, transaction=transaction)
+    if geometry_contract:
+        from .asset_contracts import stamp
+
+        stamp(root, transaction=transaction)
 
 
 def user_library() -> Path:
@@ -201,6 +234,8 @@ def texture_pack_path(digest: str, key: str) -> Path:
     if canonical.is_file():
         return canonical
     aliases = []
+    if key == "minecraft:entity/end_portal/end_portal":
+        aliases.append("minecraft:entity/end_portal")
     if key == "minecraft:misc/enchanted_glint_armor":
         aliases.append("minecraft:misc/enchanted_glint_entity")
     elif key == "minecraft:misc/enchanted_glint_item":
@@ -289,15 +324,17 @@ def _pbr_format(scene, options=None):
 def _material_factory(transaction, scene, *, pack_digest=None, pbr_format=None):
     cache = {}
 
-    def material_for(key, tint_index=-1, descriptor=None):
+    def material_for(key, tint_index=-1, descriptor=None, *, slot=""):
         tint = _tint(descriptor or {}, tint_index)
-        lookup = (key, tint)
+        lookup = (key, tint, slot)
         if lookup not in cache:
             path, original = _texture(scene, key, pack_digest=pack_digest)
             digest = scene.get("oxal_mc_studio_future_pack", "") if pack_digest is None else pack_digest
             mat = geometry.material(transaction, path, key=key, tint=tint, scene=scene,
                                     pbr_format=pbr_format or _pbr_format(scene),
                                     pbr_maps=_pbr_companions(digest, key, path))
+            if slot:
+                mat["blockloom_model_texture_slot"] = slot
             mat[geometry.ORIGINAL_PATH] = str(original)
             if path != original:
                 baseline = transaction.track(
@@ -351,14 +388,19 @@ def _private_material(transaction, old):
     return new
 
 
-def _private_shader_trees(transaction, old):
+def _private_shader_trees(transaction, old, *, surfaces_only=False, only=None, reuse=None):
     result = _private_material(transaction, old)
     copies = {old.node_tree: result.node_tree}
 
     def clone(tree):
         for node in tree.nodes:
             child = getattr(node, "node_tree", None)
-            if child is not None:
+            if surfaces_only and not any(socket.type == "SHADER" for socket in node.outputs):
+                continue
+            if child is not None and (only is None or child in only):
+                if reuse is not None and child in reuse:
+                    node.node_tree = reuse[child]
+                    continue
                 if child not in copies:
                     copies[child] = transaction.track(child.copy())
                     clone(copies[child])
@@ -531,7 +573,7 @@ def _build(transaction, scene, collection, root, identifier, options):
         if descriptor.get("type", "").endswith(":special"):
             before = set(root.children)
             asset_special.build(
-                transaction, collection, root, identifier, {**descriptor,"_oxal_state":state,"_oxal_rig_enabled":bool(options.get("special",False))}, material_for
+                transaction, collection, root, identifier, {**descriptor,"_oxal_state":state,"_oxal_pack_digest":pack_digest,"_oxal_rig_enabled":bool(options.get("special",False))}, material_for
             )
             if context != "world":
                 matrix = geometry.descriptor_matrix({**descriptor,"_oxal_centered":True})
@@ -563,6 +605,7 @@ def _build(transaction, scene, collection, root, identifier, options):
                     catalog.texture(value, data["textures"]),
                     int(key[5:]) if descriptor.get("tints") else -1,
                     descriptor,
+                    slot=key,
                 )
                 # Successive source layers sit outside both faces. Translating
                 # a layer toward the front buries its back inside the base.
@@ -586,16 +629,25 @@ def _build(transaction, scene, collection, root, identifier, options):
                 transaction,
                 f"{root.name} {number}",
                 data,
-                lambda key, tint, desc=descriptor: material_for(key, tint, desc),
+                lambda key, tint, desc=descriptor, *, slot: material_for(key, tint, desc, slot=slot),
                 descriptor,
             )
             collection.objects.link(obj)
             obj.parent = root
             if context != "world":
                 cast(bpy.types.Mesh,obj.data).transform(Matrix.Translation((0,0,-.5)))
+            elif catalog.is_button(identifier):
+                mesh = cast(bpy.types.Mesh, obj.data)
+                center = [0., 0., .5]
+                if state["face"] == "wall":
+                    axis = 0 if state["facing"] in {"east", "west"} else 1
+                    center[axis] = max((vertex.co[axis] for vertex in mesh.vertices), key=abs)
+                else:
+                    center[2] = 0. if state["face"] == "floor" else 1.
+                mesh.transform(Matrix.Translation(tuple(-coordinate for coordinate in center)))
             obj["oxal_mc_studio_structure_part"] = descriptor.get("_oxal_structure_part", "")
         else:
-            item_definition = catalog.read(catalog.resource(identifier, "items"))[
+            item_definition = catalog.read(catalog.resource(catalog.item_identifier(identifier), "items"))[
                 "model"
             ]
             specials = [
@@ -611,7 +663,7 @@ def _build(transaction, scene, collection, root, identifier, options):
                     collection,
                     root,
                     identifier,
-                    special_descriptor,
+                    {**special_descriptor,"_oxal_state":state,"_oxal_pack_digest":pack_digest,"_oxal_rig_enabled":bool(options.get("special",False))},
                     material_for,
                 )
     root["oxal_mc_studio_block_state"] = json.dumps(state, ensure_ascii=False)
@@ -637,7 +689,81 @@ def _build(transaction, scene, collection, root, identifier, options):
         if short.endswith("_bed"):
             asset_authored.bed_variants(transaction, collection, root, identifier, state, material_for)
         asset_states.compile_copper(transaction,root,identifier,material_for)
-    _stamp(transaction, root)
+    if context == "world" and catalog.is_button(identifier):
+        root["blockloom_button_mount_controls"] = 2
+    # Only the published rig and mesh need the full geometry/native-driver hash.
+    _stamp(transaction, root, geometry_contract=False)
+
+
+def is_mesh_root(root):
+    return root.type == "MESH" and (
+        root.get("blockloom_item_mesh_root") == 1 or root.get("oxal_mc_studio_image_root_schema") == 1
+    )
+
+
+def _plain_item_body(transaction, root):
+    """Flatten model-file transform pivots only in a freshly built static representation."""
+    if (root.type != "EMPTY" or root.animation_data or root.constraints
+            or root.get("oxal_mc_studio_presentation_context") not in {"world", "on_shelf", "fixed"}):
+        return None
+    parts = tuple(root.children_recursive)
+    if any(obj.type not in {"MESH", "EMPTY"} or obj.animation_data or obj.constraints
+           or obj.modifiers or obj.get("oxal_mc_studio_effect_geometry") for obj in parts):
+        return None
+    meshes = [obj for obj in parts if obj.type == "MESH"]
+    if not meshes:
+        return None
+    owned = set(transaction.ids)
+    if root not in owned or any(obj not in owned for obj in parts):
+        raise ValueError("静态资产包含来源不明的部件")
+    pivots = [obj for obj in parts if obj.type == "EMPTY"]
+    if pivots or any(obj.parent != root for obj in meshes):
+        users = bpy.data.user_map(subset=pivots) if pivots else {}
+        for pivot in pivots:
+            allowed = {root, *pivot.children, *pivot.users_collection}
+            if users.get(pivot, set()) - allowed:
+                return None
+        # The dependency graph may not yet see a staged import. Compose the
+        # authored local matrices before disconnecting any parents.
+        transforms = {root: Matrix.Identity(4)}
+        def transform(obj):
+            if obj not in transforms:
+                transforms[obj] = transform(obj.parent) @ obj.matrix_parent_inverse @ obj.matrix_basis
+            return transforms[obj]
+        for obj in meshes:
+            transform(obj)
+        for obj in meshes:
+            obj.parent = root
+            obj.matrix_parent_inverse = Matrix.Identity(4)
+            obj.matrix_basis = transforms[obj]
+        for pivot in pivots:
+            transaction.forget(pivot)
+        if pivots:
+            bpy.data.batch_remove(ids=pivots)
+    return min(meshes, key=lambda obj: obj.name)
+
+
+def _item_mesh_root(transaction, root):
+    from .asset_contracts import PROPERTY
+
+    body = _plain_item_body(transaction, root)
+    if body is None:
+        return root
+    label = root.name
+    body.data.transform(body.matrix_parent_inverse @ body.matrix_basis)
+    body.parent = None
+    body.matrix_basis = Matrix.Identity(4)
+    for other in tuple(root.children):
+        other.parent = body
+    for key, value in root.items():
+        if key not in {PROPERTY, "oxal_mc_studio_contract_refs"}:
+            body[key] = value
+    body.location = root.location
+    body["blockloom_item_mesh_root"] = 1
+    transaction.forget(root)
+    bpy.data.objects.remove(root, do_unlink=True)
+    body.name = label
+    return body
 
 
 def import_asset(scene, options):
@@ -653,6 +779,8 @@ def import_asset(scene, options):
     )
     if entry is None:
         raise ValueError("资产不在随包目录中")
+    if (identifier == "blockloom:mining_block" or identifier in catalog.PORTALS) and destination in {"ORIGIN", "CURSOR"}:
+        options = {**options, "special": True}
     if identifier.startswith("oxal:"):
         if destination not in {"ORIGIN","CURSOR"}:
             raise ValueError("独立视觉效果只支持世界原点或3D游标")
@@ -667,8 +795,6 @@ def import_asset(scene, options):
         collection, root = _new_root(transaction, identifier, entry.label, special=bool(options.get("special",False)),creation_id=creation_id)
         _build(transaction, scene, collection, root, identifier, options)
         root.location = position if destination == "CURSOR" else (0, 0, 0)
-        if destination == "DISPLAY":
-            bind_display(scene, root, options,transaction=transaction)
         from .asset_collections import publish as publish_collection
 
         publish_collection(transaction, scene, collection)
@@ -681,7 +807,16 @@ def import_asset(scene, options):
         asset_extensions.post_compile(root,scene,options)
         from .asset_bounds import prepare_base_frame
 
+        root = _item_mesh_root(transaction, root)
         prepare_base_frame(transaction, root)
+        if options.get("mining_cracks") and destination in {"ORIGIN", "CURSOR"}:
+            from . import asset_mining
+
+            if asset_mining.supports(identifier):
+                asset_mining.attach(transaction, scene, collection, root)
+        if destination == "DISPLAY":
+            bind_display(scene, root, options, transaction=transaction)
+        _intrinsic_glint(transaction, root)
         root.update_tag()
         _stamp(transaction, root)
         if bpy.context.mode == "OBJECT":
@@ -763,6 +898,7 @@ def _import_slot(scene,options,identifier,label):
         from .asset_collections import publish as publish_collection
 
         publish_collection(transaction, scene, collection)
+        _intrinsic_glint(transaction, root)
         change = inventory_slots.bind_source(transaction,root,options["inventory_target"],quantity=int(options.get("quantity",1)),replace=bool(options.get("replace",False)),gui_representation=gui,held_representation=held)
         from .asset_removal import plan as removal_plan
         displaced = [removal_plan(scene,old) for old in change.previous]
@@ -933,7 +1069,8 @@ def bind_display(scene, root, options, *, transaction=None):
     if any(constraint.type == "CHILD_OF" and constraint.name != "OXAL · 原生展示绑定" for constraint in root.constraints):
         raise ValueError("资产含用户父级约束，未覆盖")
     context = "on_shelf" if slots == 3 else "fixed"
-    display = transform(root[IDENTIFIER],context) if root[IDENTIFIER].startswith("minecraft:") else transform("minecraft:stone" if root.get("oxal_mc_studio_image_kind") == "BLOCK" else "minecraft:apple",context)
+    identifier = catalog.item_identifier(root[IDENTIFIER])
+    display = transform(identifier,context) if identifier.startswith("minecraft:") else transform("minecraft:stone" if root.get("oxal_mc_studio_image_kind") == "BLOCK" else "minecraft:apple",context)
     display = Matrix.Rotation(math.radians(45*int(options.get("rotation",0))),4,"Y") @ display
     bone_name = "展示 · "+(("左格","中格","右格")[slot-1] if slots == 3 else "展示物品")
     if target.type != "ARMATURE" or bone_name not in target.pose.bones:
@@ -1189,8 +1326,10 @@ def remove_pack(digest):
     metadata = json.loads((directory/"pack.json").read_text(encoding="utf8"))
     if metadata.get("digest") != digest:
         raise ValueError("材质包身份不匹配")
+    from . import creatures
     for scene in bpy.data.scenes:
-        if scene.get("oxal_mc_studio_future_pack") == digest or any(root.get("oxal_mc_studio_pack_digest") == digest for root in roots(scene)):
+        users = (*roots(scene), *creatures.instances(scene))
+        if scene.get("oxal_mc_studio_future_pack") == digest or any(root.get("oxal_mc_studio_pack_digest") == digest for root in users):
             raise ValueError("材质包仍用于场景实例或后续导入，请先恢复原版并取消后续应用")
     files,folders = [],[]
     for item in directory.rglob("*"):
@@ -1257,6 +1396,7 @@ def replace_material_textures(transaction, owner, material, digest, restore, sce
     choices = {}
     restore_sources = {}
     seen = set()
+    parent_trees = {}
     def discover(tree,top=False):
         if tree in seen:
             return
@@ -1283,15 +1423,32 @@ def replace_material_textures(transaction, owner, material, digest, restore, sce
                     restore_sources[tree, node.name] = baseline, json.loads(animation)
                 if path.is_file() or (tree, node.name) in restore_sources:
                     choices[tree,node.name] = (key,path)
-            if node.type == "GROUP" and node.node_tree is not None:
+            if node.type == "GROUP" and node.node_tree is not None and not node.get("blockloom_parallax_node"):
+                parent_trees.setdefault(node.node_tree, set()).add(tree)
                 discover(node.node_tree)
     discover(material.node_tree,True)
     if not choices:
         return material
-    result, copies = _private_shader_trees(transaction, material)
+    changed = {tree for tree, _name in choices}
+    while additions := {parent for tree in changed for parent in parent_trees.get(tree, ())} - changed:
+        changed.update(additions)
+    reused = {}
+    mining_copies = getattr(transaction, "mining_pack_trees", {})
+    for tree in changed:
+        if tree.get("blockloom_mining_texture_group"):
+            cached = mining_copies.get((owner, digest, restore, tree))
+            if cached is not None:
+                reused[tree] = cached
+    result, copies = _private_shader_trees(transaction, material, only=changed, reuse=reused)
     for (old_tree,name),(key,path) in choices.items():
+        if old_tree in reused:
+            continue
         tree = copies[old_tree]
         node = tree.nodes[name]
+        if name == "OXAL Source Texture":
+            from . import asset_pbr
+
+            asset_pbr.remove_parallax(tree)
         baseline = restore_sources.get((old_tree, name))
         image = transaction.track(baseline[0].copy() if baseline else bpy.data.images.load(str(path),check_existing=False))
         if image.size[0]<1 or image.size[1]<1:
@@ -1312,6 +1469,11 @@ def replace_material_textures(transaction, owner, material, digest, restore, sce
                 asset_pbr.refresh(transaction, result, path, key=key, scene=scene,
                                   format=pbr_format or material.get(asset_pbr.PROPERTY, _pbr_format(scene)), tree=tree,
                                   maps=None if restore else _pbr_companions(digest,key,path))
+    for old_tree, new_tree in copies.items():
+        if old_tree.get("blockloom_mining_texture_group"):
+            mining_copies[owner, digest, restore, old_tree] = new_tree
+    if owner.get("oxal_mc_studio_geometry_kind") == "BLOCK":
+        asset_lighting.configure(result, owner.get(IDENTIFIER), {})
     if glint:
         from ..enchantment.enchantment_pixels import refresh
 
@@ -1336,6 +1498,9 @@ def publish_material_replacements(transaction, scene, targets, replacements, *, 
     for root in targets:
         transaction.owner = root
         cache = {old: new for obj, _index, old, new in replacements if root_of(obj) == root}
+        for new in set(cache.values()):
+            if new in transaction.ids:
+                _name_asset_material(new, root)
         glint_meshes = set(asset_meshes(root))
         for obj in members(root):
             if obj.type != "MESH":
@@ -1384,11 +1549,29 @@ def publish_material_replacements(transaction, scene, targets, replacements, *, 
 def apply_pack(scene, options, restore=False):
     ensure_mutation_allowed()
     from ..outline import outline_native
+    from . import creature_packs, creatures
 
-    targets = selected_roots(scene, options.get("instances"))
+    creature_ids = options.get("creature_instances", [])
+    if not isinstance(creature_ids, list):
+        raise ValueError("生物实例列表无效")  # noqa: TRY004 -- Maintain command error semantics.
+    creature_targets = [creatures.find_instance(scene, ident) for ident in dict.fromkeys(creature_ids)]
+    targets = selected_roots(scene, options.get("instances")) if options.get("instances") or not creature_targets else []
     digest = options.get("digest", "")
+    if creature_targets and not restore and digest not in {pack["digest"] for pack in packs()}:
+        raise ValueError("请选择已导入的材质包")
     replacements = []
     with geometry.Creation() as transaction:
+        for creature in creature_targets:
+            if creatures.needs_upgrade(creature):
+                raise ValueError("请先升级所选生物资源，再更换材质包")
+            transaction.owner = creature
+            transaction.domains.setdefault(creature, [])
+            previous = creature.get(creature_packs.PACK, "")
+            selected = "" if restore else digest
+            creature_packs.replace(creature, selected, transaction.track,
+                                   rollback=transaction.on_rollback, scene=scene)
+            transaction.on_rollback(lambda c=creature, old=previous: c.__setitem__(creature_packs.PACK, old))
+            creature[creature_packs.PACK] = selected
         for root in targets:
             _require_members(root)
             from .asset_contracts import PROPERTY, validate
@@ -1406,7 +1589,8 @@ def apply_pack(scene, options, restore=False):
                                                                pbr_format=_pbr_format(scene, options))
                     if old != cache[old]:
                         replacements.append((obj, index, old, cache[old]))
-        publish_material_replacements(transaction, scene, targets, replacements, pack_digest="" if restore else digest)
+        if targets:
+            publish_material_replacements(transaction, scene, targets, replacements, pack_digest="" if restore else digest)
         transaction.commit()
     return {"message":"已恢复所选资产原版纹理" if restore else "已替换所选资产全部原生形态与轮廓"}
 
@@ -1453,6 +1637,8 @@ def upgrade_pbr(scene, options):
                             converted += 1
                         if not converted:
                             raise ValueError("材质没有可核验的 OXAL 图片表面，未改写用户着色器：" + old.name)
+                        if root.get("oxal_mc_studio_geometry_kind") == "BLOCK":
+                            asset_lighting.configure(result, root.get(IDENTIFIER), {})
                         if shader_service.inspect(old):
                             shader_service.stamp(result)
                         cache[old] = result
@@ -1461,6 +1647,22 @@ def upgrade_pbr(scene, options):
             raise ValueError("所选资产没有可升级的材质")
         _assign_materials(transaction, changes)
     return {"message": "已升级所选资产的 PBR 材质，保留几何、绑定及附魔"}
+
+
+def _intrinsic_glint(transaction, root):
+    """The enchanted apple glints in every newly imported representation."""
+    if root.get(IDENTIFIER) != "minecraft:enchanted_golden_apple":
+        return
+    materials = {}
+    for obj in members(root):
+        if obj.type != "MESH":
+            continue
+        for slot in obj.material_slots:
+            material = slot.material
+            if material is not None:
+                if material not in materials:
+                    materials[material] = _set_glint(transaction, root, material, copy=False)
+                slot.material = materials[material]
 
 
 def _set_glint(transaction, root, old, *, copy=True, uv_name=None, prepare_pixels=False):
@@ -1590,8 +1792,7 @@ def _rebuild_target(scene, root):
     require_owned(root,(root,collection))
     if any(collection in tuple(other.collection.children_recursive) for other in bpy.data.scenes if other != scene):
         raise ValueError("资产合集由多个场景共享，未重建")
-    image_root = (root.type == "MESH" and root.get(IDENTIFIER, "").startswith("image:")
-                  and root.get("oxal_mc_studio_image_root_schema") == 1)
+    image_root = is_mesh_root(root)
     children = members(root) if image_root else members(root)[1:]
     require_owned(root,children)
     require_owned(root,[obj.data for obj in children if obj.data is not None])
@@ -1638,6 +1839,37 @@ def rebuild(scene, options):
     return result
 
 
+def read_variant(root):
+    state = {**catalog.default_state(root[IDENTIFIER]),
+             **json.loads(root.get("oxal_mc_studio_block_state", "{}"))}
+    from .asset_contracts import control_rig
+
+    rig = control_rig(root)
+    if rig is not None:
+        for spec in json.loads(rig.get("oxal_mc_studio_state_controls", "[]")):
+            prop = spec["property"]
+            key = prop.removeprefix("状态 · ")
+            values = spec.get("values", ())
+            if not prop.startswith("状态 · ") or key not in state or not values:
+                continue
+            pose = rig.pose.bones.get(spec.get("bone", "控制 · " + spec["label"]))
+            if pose is not None and all(isinstance(value, str) for value in values):
+                index = min(len(values) - 1, max(0, math.floor(pose.location.x / .35 * (len(values)-1) + .5)))
+                state[key] = values[index]
+    potion_rows = json.loads(root.get("oxal_mc_studio_potion_definitions", "[]"))
+    potion_index = max(0, min(len(potion_rows) - 1, round(float(root.get("药水种类", 0)))))
+    return {
+        "variants": catalog.schema(root[IDENTIFIER]),
+        "state": state,
+        "shape": int(root.get("oxal_mc_studio_shape", 0)),
+        "complete_structure": bool(root.get("oxal_mc_studio_complete_structure", True)),
+        "variant_instance": root[INSTANCE],
+        "variant_identifier": root[IDENTIFIER],
+        "spawn_entity": root.get("oxal_mc_studio_spawn_entity", "pig"),
+        "potion_key": potion_rows[potion_index]["key"] if potion_rows else "poison",
+    }
+
+
 def execute(scene_uid: int, options):
     ensure_mutation_allowed()
     scene = resolve_scene(scene_uid)
@@ -1666,6 +1898,7 @@ def execute(scene_uid: int, options):
         return arrange_shaders(options)
     if action == "CATALOG":
         asset_extensions.prepare()
+        from .asset_mining import supports as supports_mining
         from .asset_potions import definitions
         spawner_entities = catalog.read(catalog.ROOT/"spawner_catalog.json")["entries"]
         entries = catalog.filtered(
@@ -1686,6 +1919,7 @@ def execute(scene_uid: int, options):
                     "label": entry.label,
                     "schema": catalog.schema(entry.identifier),
                     "defaults": catalog.default_state(entry.identifier),
+                    "mining_supported": supports_mining(entry.identifier),
                 }
                 for entry in visible
             ],
@@ -1709,18 +1943,7 @@ def execute(scene_uid: int, options):
         }
     if action == "READ_VARIANT":
         root = find_root(scene, str(options.get("instance", "")))
-        potion_rows = json.loads(root.get("oxal_mc_studio_potion_definitions","[]"))
-        potion_index = max(0,min(len(potion_rows)-1,round(float(root.get("药水种类",0)))))
-        return {
-            "message": "已读取所选资产变体",
-            "variants": catalog.schema(root[IDENTIFIER]),
-            "state": json.loads(root.get("oxal_mc_studio_block_state", "{}")),
-            "shape": int(root.get("oxal_mc_studio_shape", 0)),
-            "complete_structure": bool(root.get("oxal_mc_studio_complete_structure", True)),
-            "variant_instance":root[INSTANCE],
-            "spawn_entity":root.get("oxal_mc_studio_spawn_entity","pig"),
-            "potion_key":potion_rows[potion_index]["key"] if potion_rows else "poison",
-        }
+        return {"message": "已读取所选资产变体", **read_variant(root)}
     if action == "IMPORT":
         return import_asset(scene, options)
     if action == "IMAGE":
@@ -1760,6 +1983,16 @@ def execute(scene_uid: int, options):
         from .asset_arrow_bake import bake
         root=find_root(scene,str(options.get("instance","")))
         return bake(scene,root,options)
+    if action == "SPORE_RANGE":
+        from .asset_v14_particles import apply_spore_range
+        root = find_root(scene, options["instance"])
+        _require_members(root)
+        return apply_spore_range(root, options["radius"], options["density"])
+    if action == "PARTICLE_LEAF":
+        root = find_root(scene, str(options.get("instance", "")))
+        _require_members(root)
+        from .asset_v14_particles import switch_leaf
+        return switch_leaf(root, options["variant"])
     if action == "PARTICLES_REBUILD":
         root=find_root(scene,str(options.get("instance","")))
         _require_members(root)
@@ -1801,8 +2034,14 @@ def execute(scene_uid: int, options):
         from .asset_contracts import control_rig
         if bpy.context.mode not in {"OBJECT", "POSE"}:
             raise ValueError("请先退出编辑模式，再进入资产原生控件")
-        root = find_root(scene,str(options.get("instance","")))
-        rig = control_rig(root)
+        if options.get("creature_instance"):
+            from . import creatures
+
+            root = creatures.find_instance(scene, options["creature_instance"])
+            rig = root.get(creatures.RIG)
+        else:
+            root = find_root(scene,str(options.get("instance","")))
+            rig = control_rig(root)
         if rig is None:
             raise ValueError("当前资产没有原生骨骼控件")
         require_owned(root,(rig,rig.data))
@@ -1849,6 +2088,13 @@ def execute(scene_uid: int, options):
         else:
             unbind_display(selected[0])
         return {"message": "已绑定展示槽" if action == "BIND" else "已解除展示绑定"}
+    if action == "ADD_MINING":
+        from . import asset_mining
+
+        root = find_root(scene, str(options.get("instance", "")))
+        if not asset_mining.supports(root[IDENTIFIER]) or root.get("oxal_mc_studio_presentation_context", "world") != "world":
+            raise ValueError("请选择场景中放置的方块实例")
+        return asset_mining.add(scene, root)
     if action in {"REBUILD","REPAIR"}:
         return rebuild(scene, options)
     raise ValueError("未知资产操作")

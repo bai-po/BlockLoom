@@ -11,9 +11,9 @@ import bpy
 
 from ...util.resources import VERSION
 
-CURRENT = "2.4.9"
+CURRENT = "2.4.15"
 LEGACY = "2.4.0"
-UNIFIED_VERSIONS = frozenset({"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9"})
+UNIFIED_VERSIONS = frozenset({"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15"})
 HEAD_HD_MARKER = "oxal_human_head_hd_uv_schema"
 DATA = Path(__file__).resolve().parents[2] / "asset/human"
 HEAD_SOURCE = "头部 · 八型单网格"
@@ -29,6 +29,7 @@ class NativeProfile:
     armor: str
     armor_metadata: str
     layer_metadata: str
+    layer_tree_contract: str | None = None
 
 
 _PROFILES = {
@@ -40,7 +41,13 @@ _PROFILES = {
     "2.4.6": NativeProfile("2.4.6", "baip人模2.4.6", "legacy/oxal_baipo_mc_body_2_4_6.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json"),
     "2.4.7": NativeProfile("2.4.7", "baip人模2.4.7", "oxal_baipo_mc_body_2_4_7.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json"),
     "2.4.8": NativeProfile("2.4.8", "baip人模2.4.8", "oxal_baipo_mc_body_2_4_8.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json"),
-    CURRENT: NativeProfile(CURRENT, "baip人模2.4.9", "oxal_baipo_mc_body_2_4_9.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json"),
+    "2.4.9": NativeProfile("2.4.9", "baip人模2.4.9", "oxal_baipo_mc_body_2_4_9.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json"),
+    "2.4.10": NativeProfile("2.4.10", "baip人模2.4.10", "oxal_baipo_mc_body_2_4_10.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "d78c402e6076f420bb9ad9a450e7b3ab02583ef80af9ed59b378e40b9b559117"),
+    "2.4.11": NativeProfile("2.4.11", "baip人模2.4.11", "oxal_baipo_mc_body_2_4_11.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "f90954756586cba4779ef8000a063aa959f424561cd04da49f27eb194bd47812"),
+    "2.4.12": NativeProfile("2.4.12", "baip人模2.4.12", "oxal_baipo_mc_body_2_4_12.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
+    "2.4.13": NativeProfile("2.4.13", "baip人模2.4.13", "oxal_baipo_mc_body_2_4_13.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
+    "2.4.14": NativeProfile("2.4.14", "baip人模2.4.14", "oxal_baipo_mc_body_2_4_14.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
+    CURRENT: NativeProfile(CURRENT, "baip人模2.4.14", "oxal_baipo_mc_body_2_4_14.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
 }
 
 
@@ -102,6 +109,18 @@ def skin_materials(root):
     if not materials or (current and (len(materials) != 1 or next(iter(materials)).get(SKIN_ROLE) != "skin")):
         raise ValueError("人模统一皮肤材质的来源角色缺失或不唯一")
     return materials
+
+
+def skin_modifier_inputs(obj):
+    """Image inputs used by the native head and by the pixel-layer geometry."""
+    for modifier in obj.modifiers:
+        tree = modifier.node_group if modifier.type == "NODES" else None
+        skin_cap = (tree and tree.get("blockloom_cap_revision") and
+                    any(slot.material and is_skin_material(slot.material) for slot in obj.material_slots))
+        if tree and (tree.get("bp_second_layer_geometry") or tree.get(HEAD_HD_MARKER) or skin_cap):
+            for socket in tree.interface.items_tree:
+                if getattr(socket, "in_out", "") == "INPUT" and socket.name == "Image":
+                    yield modifier, socket.identifier
 
 
 def skin_image(root):

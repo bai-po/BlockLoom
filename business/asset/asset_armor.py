@@ -3,18 +3,19 @@
 from typing import cast
 
 import bpy
-from bpy.types import ID, ArmatureModifier, Mesh, ViewLayer
+from bpy.types import ID, ArmatureModifier, Mesh
 from mathutils import Vector
 
 from ...util.geometry_nodes import input_path
+from ...util.ownership import require_owned
 from ...util.resources import AppendTransaction
 from ..human.human_armor import current_variant, source_identity
 from ..human.human_source import armor_path
 from ..human.human_state import MATERIALS, PARAMETERS, PATTERNS
-from .asset_rigs import _edit
 
 PART = "blockloom_library_armor_part"
 PREFIX = "blockloom_library_armor_"
+STATIC = PREFIX + "static"
 _PARTS = {"helmet": "head", "chestplate": "chest", "leggings": "legs", "boots": "feet"}
 _MATERIALS = ("leather", "chainmail", "copper", "diamond", "golden", "iron", "netherite")
 
@@ -87,34 +88,19 @@ def _surface_controls(root, objects, appended):
                 _bind(mat.node_tree, path, root, field)
 
 
-def _part_rig(transaction, scene, root, source, objects):
-    """Retain the actual weighted rest bones without importing the character controls."""
-    data = transaction.track(bpy.data.armatures.new(root.name + " · 部件骨架"))
-    rig = transaction.track(bpy.data.objects.new(data.name, data))
-    rig.parent = root
-    rig.matrix_basis = source.matrix_basis
-    names = {obj.vertex_groups[g.group].name for obj in objects
-             for v in obj.data.vertices for g in v.groups if g.weight > 0}
-    bones = sorted((b for b in source.data.bones if b.name in names), key=lambda b: len(b.parent_recursive))
-    if not bones:
-        raise ValueError("白珀盔甲缺少原生变形骨")
-    scene.collection.objects.link(rig)
+def _remove_loose_vertices(mesh):
+    connected = {i for edge in mesh.edges for i in edge.vertices}
+    if len(connected) == len(mesh.vertices):
+        return
+    import bmesh
+
+    edit = bmesh.new()
     try:
-        with _edit(rig, scene) as editable:
-            for bone in bones:
-                copy = editable.new(bone.name)
-                copy.head, copy.tail = bone.head_local, bone.tail_local
-                copy.align_roll(bone.matrix_local.to_3x3().col[2])
-                copy.use_deform = bone.use_deform
-                parent = next((p for p in bone.parent_recursive if p.name in editable), None)
-                if parent:
-                    copy.parent = editable[parent.name]
+        edit.from_mesh(mesh)
+        bmesh.ops.delete(edit, geom=[v for v in edit.verts if not v.link_edges], context="VERTS")
+        edit.to_mesh(mesh)
     finally:
-        scene.collection.objects.unlink(rig)
-    rig.hide_render = True
-    rig.hide_select = True
-    rig.data.display_type = "STICK"
-    return rig
+        edit.free()
 
 
 def build_entry(transaction, scene, collection, root, identifier, options, material_for):
@@ -129,12 +115,12 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
         source, = {obj.parent for obj in surfaces}
         if source is None or source.type != "ARMATURE" or source not in tx.owned:
             raise ValueError("白珀盔甲来源骨架无效")
-        rig = _part_rig(transaction, scene, root, source, surfaces)
-        collection.objects.link(rig)
         _properties(root, part, material)
         _surface_controls(root, surfaces, tx.owned)
         for obj in surfaces:
-            inverse = obj.matrix_parent_inverse.copy()
+            if obj.data not in tx.owned:
+                raise ValueError("盔甲网格不属于本次独立追加")
+            basis = source.matrix_basis @ obj.matrix_parent_inverse @ obj.matrix_basis
             # Some native pieces ship an empty Basis-only key. Keep the actual
             # mesh positions and omit that inert animation container on items.
             keys = cast(Mesh, obj.data).shape_keys
@@ -145,9 +131,11 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
                 obj.shape_key_clear()
             for mod in obj.modifiers:
                 if isinstance(mod, ArmatureModifier) and mod.object == source:
-                    mod.object = rig
-            obj.parent = rig
-            obj.matrix_parent_inverse = inverse
+                    obj.modifiers.remove(mod)
+            _remove_loose_vertices(cast(Mesh, obj.data))
+            obj.parent = root
+            obj.matrix_parent_inverse.identity()
+            obj.matrix_basis = basis
             obj["oxal_mc_studio_model_part"] = source_identity(obj)
             branch.objects.unlink(obj)
             collection.objects.link(obj)
@@ -164,6 +152,9 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
             transaction.track(item)
         tx.finish_commit()
     root[PART] = part
+    root[STATIC] = 1
+    root.empty_display_type = "PLAIN_AXES"
+    root.empty_display_size = root.bl_rna.properties["empty_display_size"].hard_min
     root["oxal_mc_studio_geometry_kind"] = "ARMOR"
     return True
 
@@ -173,11 +164,37 @@ def post_compile(root, scene, options):
         return
     # The wearable keeps its source scale. Place its lower face at the requested
     # origin/cursor instead of leaving a loose helmet suspended at head height.
-    cast(ViewLayer, bpy.context.view_layer).update()
-    rig, = (obj for obj in root.children if obj.type == "ARMATURE")
-    inv = root.matrix_world.inverted()
-    points = [inv @ obj.matrix_world @ Vector(corner) for obj in rig.children for corner in obj.bound_box]
-    rig.location -= Vector(((max(p.x for p in points) + min(p.x for p in points)) / 2,
-                            (max(p.y for p in points) + min(p.y for p in points)) / 2,
-                            min(p.z for p in points)))
-    rig.hide_set(True)
+    meshes = [obj for obj in root.children if obj.type == "MESH"]
+    points = [obj.matrix_basis @ vertex.co for obj in meshes for vertex in cast(Mesh, obj.data).vertices]
+    center = Vector(((max(p.x for p in points) + min(p.x for p in points)) / 2,
+                     (max(p.y for p in points) + min(p.y for p in points)) / 2,
+                     min(p.z for p in points)))
+    for obj in meshes:
+        obj.location -= center
+
+
+def legacy_cleanup(root, staged, mapping, animated_channels):
+    """Only retire the old private, rest-pose rig of the standalone wearable."""
+    if PART not in root or root.get(STATIC) or not staged.get(STATIC):
+        return ()
+    rigs = tuple(obj for obj in root.children if obj.type == "ARMATURE")
+    if len(rigs) != 1:
+        raise ValueError("旧盔甲没有唯一的专属骨架，未覆盖")
+    rig = rigs[0]
+    require_owned(root, (rig, rig.data, *rig.children))
+    if (rig.animation_data or rig.data.animation_data or rig.constraints
+            or any(p.constraints or not p.matrix_basis.is_identity for p in rig.pose.bones)
+            or any(o != rig and o.data == rig.data for o in bpy.data.objects)):
+        raise ValueError("旧盔甲骨架已有动画、姿态或外部使用，未移除")
+    result = []
+    for old in rig.children:
+        new = next((obj for obj, target in mapping.items() if target == old), None)
+        mods = [m for m in old.modifiers if m.type == "ARMATURE"]
+        if (new is None or len(mods) != 1 or mods[0].object != rig or old.constraints
+                or any(path in {"location", "rotation_euler", "rotation_quaternion", "scale"} for path, _ in animated_channels(old))
+                or any(max(abs(a-b) for a,b in zip(row, expected, strict=True)) > 1e-5
+                       for row, expected in zip(rig.matrix_basis @ old.matrix_parent_inverse @ old.matrix_basis,
+                                                new.matrix_basis, strict=True))):
+            raise ValueError("旧盔甲网格的绑定或变换已改变，未覆盖")
+        result.append((old, new, mods[0]))
+    return result

@@ -193,12 +193,159 @@ def _install_outline_modes(new, link, mix, layer):
 
 def _outline_width(new, link, subtract):
     source = _source(subtract.inputs[0])
-    if source is not None and source.node.get(MARK) != "outline_width":
+    if source is None:
+        return
+    if source.node.get(MARK) == "outline_width":
+        width = source.node
+    else:
         width = new("CompositorNodeDilateErode", "描边扩展像素", -80, -400)
         width[MARK] = "outline_width"
         width.inputs["Size"].default_value = 0
         link(source, width.inputs["Mask"])
         link(width.outputs[0], subtract.inputs[0])
+    _exclude_before_width(new, link, width, subtract)
+
+
+def _exclude_before_width(new, link, width, subtract):
+    # Suppress excluded edges before dilation can spread them into the background.
+    # Keep the post-dilation mask to clip adjacent outlines against excluded geometry.
+    edges = _source(width.inputs["Mask"])
+    coverage = _source(subtract.inputs[1])
+    if edges is None or coverage is None:
+        return
+    if coverage.node.get(MARK) != "exclusion_corners":
+        # Sobel and the one-pixel gap closing kernel can reach diagonal corners.
+        padded = new("CompositorNodeDilateErode", "包含轮廓拐角", -250, -570)
+        padded[MARK] = "exclusion_corners"
+        padded.inputs["Size"].default_value = 1
+        link(coverage, padded.inputs["Mask"])
+        coverage = padded.outputs[0]
+        link(coverage, subtract.inputs[1])
+    if edges.node.get(MARK) == "width_exclusion":
+        link(coverage, edges.node.inputs[1])
+        return
+    clipped = new("ShaderNodeMath", "扩展前排除所选轮廓", -215, -540)
+    clipped.operation = "SUBTRACT"
+    clipped.use_clamp = True
+    clipped[MARK] = "width_exclusion"
+    link(edges, clipped.inputs[0])
+    link(coverage, clipped.inputs[1])
+    link(clipped.outputs[0], width.inputs["Mask"])
+
+
+def _guard_asset_background(tree, new, link, scene, layer, grouped):
+    """Eevee can return invalid asset coverage on the sky and on visible surfaces."""
+    mode = next((n for n in tree.nodes if n.get(MARK) == "outline_mode"), None)
+    if mode is None:
+        return
+    pending = [e.from_node for e in mode.inputs["Off"].links]
+    seen = set()
+    split = None
+    while pending:
+        n = pending.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        if n.bl_idname == "CompositorNodeSeparateColor":
+            source = _source(n.inputs[0])
+            if source and (source.node.get(MARK) in {"guarded_asset_ids", "engine_asset_ids"} or (
+                    source.node.bl_idname == "CompositorNodeCryptomatteV2"
+                    and source == source.node.outputs["Pick"] and source.node.layer_name == layer.name + ".CryptoAsset")):
+                split = n
+                break
+        pending.extend(e.from_node for pin in n.inputs for e in pin.links)
+    if split is None:
+        return
+    guarded = _source(split.inputs[0])
+    if guarded is None:
+        return
+    if guarded.node.get(MARK) not in {"guarded_asset_ids", "engine_asset_ids"}:
+        render = next((n for n in tree.nodes if n.type == "R_LAYERS" and n.scene in {None, scene}
+                       and n.layer == layer.name and n.outputs.get("CryptoObject00")), None)
+        mask = next((n for n in tree.nodes if n.get(MARK) == "mask"), None)
+        if render is None or render.outputs.get("CryptoAsset00") is None or mask is None:
+            return
+        # The two object IDs in R and B are zero on empty sky. Keep samples
+        # with either ID, including partially covered foreground pixels.
+        channels = new("CompositorNodeSeparateColor", "物体通道原始 ID", -1270, -810)
+        link(render.outputs["CryptoObject00"], channels.inputs[0])
+        largest = new("ShaderNodeMath", "物体 ID 幅值", -950, -810)
+        largest.operation = "MAXIMUM"
+        for index, channel in enumerate(("Red", "Blue")):
+            magnitude = new("ShaderNodeMath", "识别有效物体 ID", -1110, -810 - 95 * index)
+            magnitude.operation = "ABSOLUTE"
+            link(channels.outputs[channel], magnitude.inputs[0])
+            link(magnitude.outputs[0], largest.inputs[index])
+        present = new("ShaderNodeMath", "有物体覆盖", -775, -810)
+        present.operation = "SIGN"
+        link(largest.outputs[0], present.inputs[0])
+        # An asset includes its foremost object, so its primary coverage must
+        # be at least the foremost object's coverage, within rounding error.
+        asset_channels = new("CompositorNodeSeparateColor", "资产通道覆盖率", -1270, -1120)
+        link(render.outputs["CryptoAsset00"], asset_channels.inputs[0])
+        coverage = asset_channels.outputs["Green"]
+        tolerance = new("ShaderNodeMath", "覆盖率舍入误差", -1110, -1120)
+        tolerance.operation = "ADD"
+        link(coverage, tolerance.inputs[0])
+        tolerance.inputs[1].default_value = 0.0001
+        lower = new("ShaderNodeMath", "覆盖最前物体", -950, -1120)
+        lower.operation = "GREATER_THAN"
+        link(tolerance.outputs[0], lower.inputs[0])
+        link(channels.outputs["Green"], lower.inputs[1])
+        upper = new("ShaderNodeMath", "覆盖率上限", -950, -1260)
+        upper.operation = "LESS_THAN"
+        link(coverage, upper.inputs[0])
+        upper.inputs[1].default_value = 1.001
+        valid = new("ShaderNodeMath", "资产覆盖有效", -775, -1120)
+        valid.operation = "MULTIPLY"
+        link(lower.outputs[0], valid.inputs[0])
+        link(upper.outputs[0], valid.inputs[1])
+        fallback = new("ShaderNodeMix" if grouped else "CompositorNodeMixRGB", "异常覆盖使用物体识别色", -605, -1120)
+        if grouped:
+            fallback.data_type = "RGBA"
+        low, high = _color_inputs(fallback)
+        link(valid.outputs[0], fallback.inputs[0])
+        link(mask.outputs["Pick"], low)
+        link(guarded, high)
+        clean = new("ShaderNodeMix" if grouped else "CompositorNodeMixRGB", "只保留物体识别色", -605, -810)
+        clean[MARK] = "guarded_asset_ids"
+        if grouped:
+            clean.data_type = "RGBA"
+        colors = _color_inputs(clean)
+        colors[0].default_value = (0, 0, 0, 1)
+        link(present.outputs[0], clean.inputs[0])
+        link(next(s for s in fallback.outputs if s.type == "RGBA" and s.enabled), colors[1])
+        guarded = next(s for s in clean.outputs if s.type == "RGBA" and s.enabled)
+    if guarded.node.get(MARK) == "guarded_asset_ids":
+        # A17 files already contain the Eevee correction. Take their original
+        # grouped Pick directly for Cycles, including volume and hair samples.
+        fallback = _source(_color_inputs(guarded.node)[1])
+        original = _source(_color_inputs(fallback.node)[1]) if fallback and len(_color_inputs(fallback.node)) == 2 else None
+        if original is None or original.node.bl_idname != "CompositorNodeCryptomatteV2":
+            return
+        switch = new("CompositorNodeSwitch", "按引擎选择模型通道", -420, -890)
+        switch[MARK] = "engine_asset_ids"
+        link(guarded, switch.inputs["Off"])
+        link(original, switch.inputs["On"])
+        # Blender exposes Eevee as enum value zero in 4.5–5.3. A native
+        # property driver also follows engine changes with the add-on disabled.
+        driver = switch.inputs["Switch"].driver_add("default_value").driver
+        driver.type = "AVERAGE"
+        variable = driver.variables.new()
+        variable.type = "SINGLE_PROP"
+        target = variable.targets[0]
+        target.id_type = "SCENE"
+        target.id = scene
+        target.data_path = "render.engine"
+        guarded = switch.outputs[0]
+        link(guarded, split.inputs[0])
+    style = stylized.role(tree, "style")
+    asset = stylized.role(tree, "asset")
+    if style and asset and asset.layer_name == layer.name + ".CryptoAsset":
+        pin = style.inputs.get("模型识别色")
+        previous = _source(pin) if pin else None
+        if previous and (previous == asset.outputs["Pick"] or previous.node.get(MARK) == "guarded_asset_ids"):
+            link(guarded, pin)
 
 
 def _antialias_outline(new, link, subtract, mix):
@@ -256,6 +403,8 @@ def _remove_outline(tree, mix):
         if stylized.ROLE in node:
             del node[stylized.ROLE]
     for node in candidates - retained:
+        if node.get(MARK) == "engine_asset_ids":
+            node.inputs["Switch"].driver_remove("default_value")
         tree.nodes.remove(node)
     return {"message": "已移除合成器描边，恢复原图连接"}
 
@@ -510,15 +659,6 @@ def apply(scene, options):
             raise ValueError("请先启用风格化描边")
         _edit_exclusion(subject, scene, stylized.SUBJECT_ACTIONS[action], options.get("targets", ()))
         return {"message": f"主体权重列表已更新，包含 {len(subject.entries)} 个物体"}
-    if action in {"COMP_EXCLUDE", "COMP_RESTORE", "COMP_CLEAR"}:
-        mask = (
-            next((n for n in tree.nodes if n.get(MARK) == "mask"), None)
-            if tree
-            else None
-        )
-        if mask is None:
-            raise ValueError("请先启用合成器描边")
-        return _edit_exclusion(mask, scene, action, options.get("targets", ()))
     existing = (
         next((n for n in tree.nodes if n.get(MARK) == marker), None) if tree else None
     )
@@ -561,6 +701,21 @@ def apply(scene, options):
         previous_links.append((destination, previous))
 
     try:
+        if action in {"COMP_EXCLUDE", "COMP_RESTORE", "COMP_CLEAR"}:
+            mask = next((n for n in tree.nodes if n.get(MARK) == "mask"), None) if tree else None
+            if mask is None:
+                raise ValueError("请先启用合成器描边")
+            # Upgrade saved graphs in-place on the existing exclusion command,
+            # preserving the user's animated width socket and style selection.
+            factor = _source(existing.inputs[0]) if existing else None
+            if factor and factor.node.get(MARK) == "outline_aa":
+                clipped = _source(factor.node.inputs[0])
+                if clipped and clipped.node.bl_idname == "ShaderNodeMath" and clipped.node.operation == "SUBTRACT":
+                    width = _source(clipped.node.inputs[0])
+                    if width and width.node.get(MARK) == "outline_width":
+                        _exclude_before_width(new, link, width.node, clipped.node)
+            _guard_asset_background(tree, new, link, scene, layer, grouped)
+            return _edit_exclusion(mask, scene, action, options.get("targets", ()))
         if action == "COMP_TOGGLE_ENABLE":
             if not existing:
                 raise ValueError("请先添加合成器描边")
@@ -638,6 +793,7 @@ def apply(scene, options):
                     raise ValueError("请检查原描边的透明度输出")
                 style_switch = stylized.install(tree, scene, layer, new, link, alpha, mask, existing,
                                                _source(_color_inputs(existing)[0]), imported_groups)
+            _guard_asset_background(tree, new, link, scene, layer, grouped)
             _ensure_outline_enable(tree, new, link, existing)
             _preview(scene, tree, new, link, target)
             if style_switch is not None:
@@ -740,6 +896,7 @@ def apply(scene, options):
         link(alpha.outputs[0], target)
         if want_style:
             stylized.install(tree, scene, layer, new, link, alpha, mask, mix, source, imported_groups)
+        _guard_asset_background(tree, new, link, scene, layer, grouped)
         _ensure_outline_enable(tree, new, link, mix)
         _preview(scene, tree, new, link, target)
     except Exception:
@@ -752,6 +909,8 @@ def apply(scene, options):
             for node in enabled_nodes:
                 node.mute = True
             for n in reversed(nodes):
+                if n.get(MARK) == "engine_asset_ids":
+                    n.inputs["Switch"].driver_remove("default_value")
                 tree.nodes.remove(n)
             if socket:
                 tree.interface.remove(socket)

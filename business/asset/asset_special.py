@@ -2,7 +2,7 @@
 
 import json
 import math
-from typing import Any, cast
+from typing import cast
 
 import bpy
 from mathutils import Euler, Matrix, Vector
@@ -284,7 +284,8 @@ def build(transaction, collection, root, identifier, descriptor, material_for):
     elif kind == "banner":
         mat = material_for("minecraft:entity/banner/banner_base")
         parts = entity(transaction, collection, root, "banner", mat)
-        color = spec.get("color", short.removesuffix("_banner"))
+        from . import asset_banner_patterns
+        color, layers = asset_banner_patterns.design(descriptor.get("_oxal_state", {}), spec.get("color", short.removesuffix("_banner")))
         if color not in DYE_COLORS:
             raise ValueError("未知旗帜染色：" + str(color))
         cloth = material_for(
@@ -292,14 +293,8 @@ def build(transaction, collection, root, identifier, descriptor, material_for):
             0,
             {"tints": [{"type": "minecraft:constant", "value": DYE_COLORS[color]}]},
         )
-        # The palette is sRGB, while Blender shader color sockets are scene-linear.
-        # Keep the wooden support on its independent untinted material.
-        rgb = [((DYE_COLORS[color] >> shift) & 255) / 255 for shift in (16, 8, 0)]
-        linear = tuple(
-            v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb
-        ) + (1.0,)
-        cast(Any, cloth.node_tree).nodes["OXAL Tint"].inputs[2].default_value = linear
-        cloth.diffuse_color = linear
+        asset_banner_patterns.install(transaction, cloth, color, layers, root["oxal_mc_studio_effect_scene"],
+                                      descriptor.get("_oxal_pack_digest", ""))
         flag = entity(transaction, collection, root, "flag", cloth)
         root["oxal_mc_studio_banner_color"] = color
         parts.update(flag)

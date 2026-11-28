@@ -1,4 +1,4 @@
-"""Source spin-attack shells as an independent, entirely native effect."""
+"""Independent particle library entries with their own native effect graphs."""
 
 import json
 import math
@@ -13,10 +13,21 @@ IDENTIFIER = "oxal:riptide"
 
 
 def requires_rig(identifier):
-    return False
+    return identifier == "oxal:fireworks"
+
+
+def post_compile(root, scene, options):
+    if root.get("oxal_mc_studio_library_identifier") == "oxal:fireworks":
+        from . import asset_fireworks
+
+        asset_fireworks.post_compile(root, scene)
 
 
 def build_entry(transaction, scene, collection, root, identifier, options, material_for):
+    if identifier == "oxal:fireworks":
+        from . import asset_fireworks
+
+        return asset_fireworks.build_entry(transaction, scene, collection, root, identifier, options, material_for)
     if identifier != IDENTIFIER:
         return False
     ensure_mutation_allowed()

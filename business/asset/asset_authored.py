@@ -250,7 +250,7 @@ def attachments(transaction, scene, collection, root, identifier, material_for, 
         for child in root.children:
             if child.parent_type != "BONE":
                 child.location -= grip_point
-        root["oxal_mc_studio_raw_grip"] = tuple(grip_point)
+        root["oxal_mc_studio_raw_grip"] = (grip_point.x, grip_point.y, grip_point.z)
         root["oxal_mc_studio_grip"] = root["握持支点"] = (0., 0., 0.)
     if short not in {"lead", "fishing_rod"} or root.type != "ARMATURE":
         return

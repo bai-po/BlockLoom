@@ -9,6 +9,7 @@ import bpy
 from ...util.animation import action_fcurves
 from .sky_schema import (
     CLOUD_STRUCTURE_KEYS,
+    COLOR_KEYS,
     PARAMETERS,
     RANGES,
     SOFT_RANGES,
@@ -61,6 +62,8 @@ def getter(name, default):
 
 def setter(name):
     def write(group, value):
+        if name in COLOR_KEYS:
+            value = tuple(value)
         group[name] = value
         field = key(name,group_index(group))
         if field in group.id_data:
@@ -71,12 +74,16 @@ def setter(name):
 def configure(scene, name, value, index=None):
     field = key(name,index)
     existing = field in scene
+    if name in COLOR_KEYS:
+        value = tuple(value)
     scene[field] = value
     caption,default,_ = PARAMETERS.get(name,(name,value,name))
     settings: dict[str, Any] = {"description":caption}
     if not existing:
         settings["default"] = value
-    if isinstance(default,str):
+    if name in COLOR_KEYS:
+        settings.update(subtype="COLOR", min=0.0, max=1.0, soft_min=0.0, soft_max=1.0, default=default)
+    elif isinstance(default,str):
         settings["items"] = list(SPEED_ITEMS)
     elif not isinstance(default,bool):
         if name == "preset_slot":
@@ -86,6 +93,15 @@ def configure(scene, name, value, index=None):
         soft_low,soft_high = SOFT_RANGES.get(name,(low,high))
         settings.update(min=low,max=high,soft_min=soft_low,soft_max=soft_high)
     scene.id_properties_ui(field).update(**settings)
+
+
+def color_upgrade_value(scene, group, name, index, legacy_source):
+    """Keep an already supplied split color, otherwise inherit the old coupled color."""
+    if group is not None:
+        if legacy_source and name not in group and key(name, index) not in scene:
+            return getattr(group, legacy_source)
+        return getattr(group, name)
+    return PARAMETERS[name][1]
 
 
 @lru_cache(maxsize=1)

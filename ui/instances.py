@@ -39,14 +39,14 @@ def select_target(state: Any, scene: Scene, root: Collection) -> None:
         state.human_selection_anchor_uid = _active_uid(bpy.context)
 
 
-def human_entries(context: Context) -> dict[Any, tuple[Any, str]]:
+def human_entries(context: Context, present: list[Collection] | None = None) -> dict[Any, tuple[Any, str]]:
     """Read live rigs for the human list without adopting legacy resources."""
     from ..business.human import human_compat
     from ..business.human.human import rig_of
     from ..business.human.human_source import model_version
 
     found = {}
-    for root in roots(context, "oxal.human"):
+    for root in roots(context, "oxal.human") if present is None else present:
         try:
             found[rig_of(root)] = root, model_version(root)
         except ValueError:
@@ -345,22 +345,23 @@ class OXALMCSTUDIO_UL_inventory_instances(_ResourceList):
     asset_id = "oxal.inventory"
 
 
-def draw(ui: common.UI, layout, feature: str, actions, *, caption: str = "", description: str = ""):
-    if ui.wide():
+def draw(ui: common.UI, layout, feature: str, actions, *, caption: str = "", description: str = "", empty: bool = False):
+    if not empty and ui.wide():
         split = layout.split(factor=0.65)
         listing, buttons = split.column(), split.column(align=True)
     else:
         listing, buttons = layout, None
-    listing.template_list(
-        f"OXALMCSTUDIO_UL_{feature}_instances",
-        feature,
-        ui.context.scene if feature == "human" else bpy.data,
-        "objects" if feature == "human" else "collections",
-        ui.state,
-        "index",
-        rows=5,
-        maxrows=5,
-    )
+    if not empty:
+        listing.template_list(
+            f"OXALMCSTUDIO_UL_{feature}_instances",
+            feature,
+            ui.context.scene if feature == "human" else bpy.data,
+            "objects" if feature == "human" else "collections",
+            ui.state,
+            "index",
+            rows=5,
+            maxrows=5,
+        )
     if buttons is None:
         buttons = layout.row(align=True) if ui.wide(9) else layout.column(align=True)
     for text, icon, operator, at_cursor in actions:
@@ -380,9 +381,11 @@ def draw(ui: common.UI, layout, feature: str, actions, *, caption: str = "", des
 def status(ui: common.UI, layout, endpoint: ImportEndpoint, asset_id: str, label: str):
     present = roots(ui.context, asset_id)
     if asset_id == "oxal.human":
-        ui.note(layout, f"{label}：{len(human_entries(ui.context))} 个实例", "INFO")
+        count = len(human_entries(ui.context, present))
+        ui.note(layout, f"{label}：{count} 个实例", "INFO")
     else:
-        ui.note(layout, f"{label}：{len(present)} 个独立实例", "INFO")
+        count = len(present)
+        ui.note(layout, f"{label}：{count} 个独立实例", "INFO")
     scene = cast(Scene, ui.context.scene)
     state = endpoint.state(scene.session_uid)
     if endpoint.busy(scene.session_uid):
@@ -393,6 +396,7 @@ def status(ui: common.UI, layout, endpoint: ImportEndpoint, asset_id: str, label
         and any(root.get(INSTANCE) == state.result.instance_id for root in present)
     ):
         ui.note(layout, state.message, "CHECKMARK" if state.succeeded else "ERROR")
+    return count
 
 
 CLASSES = (OXALMCSTUDIO_UL_human_instances, OXALMCSTUDIO_UL_inventory_instances)

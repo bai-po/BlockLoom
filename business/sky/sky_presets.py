@@ -10,11 +10,11 @@ from uuid import uuid4
 import bpy
 
 from ...core.runtime import ensure_mutation_allowed
-from .sky_schema import validated
+from .sky_schema import COLOR_KEYS, LIGHT_COLOR_SOURCES, NEUTRAL_COLOR, validated
 from .sky_state import SLOT_COUNT, VALUES, effective_snapshot
 
 FORMAT = "oxal-lib-sky"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 4
 MAX_BYTES = 131072
 
 
@@ -29,14 +29,20 @@ def read(path: Path) -> dict:
     if (
         not isinstance(data, dict)
         or data.get("format") != FORMAT
-        or data.get("version") != FORMAT_VERSION
+        or type(data.get("version")) is not int
+        or not 1 <= data["version"] <= FORMAT_VERSION
     ):
         raise ValueError("天空预设格式不兼容；旧插件预设不会自动转换")
     if not isinstance(data.get("parameters"), dict):
         raise TypeError("天空预设缺少参数")
+    parameters = data["parameters"]
+    if data["version"] in {1, 2}:
+        parameters = {**dict.fromkeys(COLOR_KEYS - LIGHT_COLOR_SOURCES.keys(), NEUTRAL_COLOR), **parameters}
+    if data["version"] < FORMAT_VERSION:
+        parameters = {**{key: parameters.get(source) for key, source in LIGHT_COLOR_SOURCES.items()}, **parameters}
     return {
         "name": str(data.get("name", path.stem))[:120],
-        "parameters": validated(data["parameters"]),
+        "parameters": validated(parameters),
     }
 
 

@@ -14,7 +14,8 @@ from bpy.props import (
 )
 from bpy.types import Image, Menu, PropertyGroup, Scene, UIList
 
-from ..business.human.human import builtin_skins, parameter_owner, resolve_human
+from ..business.asset.limb_styles import STYLE, STYLE_IDS, STYLE_LABELS
+from ..business.human.human import builtin_skins, parameter_owner, resolve_human, rig_of
 from ..business.human.human_source import CURRENT, model_version
 from ..business.human.human_state import MATERIALS, PARAMETERS, PARTS, PATTERNS, path
 from ..core.runtime import mutation_allowed
@@ -37,6 +38,7 @@ FIELDS = {
 ENUMS = {
     "arm_mode": ("胳膊", (("SLIM", "3格", ""), ("WIDE", "4格", "")), "SLIM"),
     "leg_mode": ("腿", (("NORMAL", "常规弯曲", ""), ("OFFICIAL", "官方动画", "")), "NORMAL"),
+    "limb_style": ("四肢弯折", tuple((key, label, "") for key, label in zip(STYLE_IDS, STYLE_LABELS)), "CURVED"),
     "armor_target": ("部位", (("ALL", "全部", ""), ("HEAD", "头盔", ""), ("CHEST", "胸甲", ""), ("LEGS", "护腿", ""), ("FEET", "靴子", "")), "ALL"),
     "armor_material": ("材质", tuple((str(i), label, "") for i, label in enumerate(MATERIALS)), "5"),
     "armor_pattern": ("纹饰", tuple((str(i), label, "") for i, label in enumerate(PATTERNS)), "0"),
@@ -75,6 +77,7 @@ def _style_snapshot(state):
         owner = legacy.rig
     elif root is not None:
         values = parameter_owner(root)
+        defaults["limb_style"] = STYLE_IDS[rig_of(root).get(STYLE, 0)]
         defaults.update(arm_mode="WIDE" if values.get("oxal_human_arm_mode") else "SLIM",
                         leg_mode="OFFICIAL" if values.get("oxal_human_leg_mode") else "NORMAL")
         for name in ("name_enabled", "leg_fixed", "foot_fixed"):
@@ -86,7 +89,7 @@ def _style_snapshot(state):
 
 
 def _style_property(name):
-    items = ENUMS[name][1] + (("MIXED", "混合／未确定", ""),)
+    items = ENUMS[name][1]
     identifiers = tuple(item[0] for item in items)
 
     def get_value(state):
@@ -175,7 +178,7 @@ OXALMCSTUDIO_PG_human_ui.__annotations__.update({
     "edit_legacy_red": _legacy_red_property(),
 })
 OXALMCSTUDIO_PG_human_ui.__annotations__.update({"edit_" + name: _style_property(name)
-                                             for name in ("arm_mode", "leg_mode", "name_enabled", "leg_fixed", "foot_fixed")})
+                                             for name in ("arm_mode", "leg_mode", "name_enabled", "leg_fixed", "foot_fixed", "limb_style")})
 OXALMCSTUDIO_PG_human_ui.__annotations__.update(instances.selection_properties("oxal.human"))
 
 
@@ -268,11 +271,6 @@ def _skin_browser(ui, layout, owner=None):
     _button(default, "默认皮肤", "skin", "LOOP_BACK")
 
 
-def _selected(context: Any, state: Any) -> Any:
-    candidate = instances.selected_root(context, state, "oxal.human")
-    return resolve_human(context.scene, str(candidate[INSTANCE]))
-
-
 def _compat_button(layout: Any, label: str, feature: str, *, icon: str = "NONE",
                    values: dict[str, Any] | None = None, parts: tuple[str, ...] = (),
                    filepath: str = "", depress: bool = False, red_popup: bool = False) -> None:
@@ -341,6 +339,21 @@ class OXALMCSTUDIO_MT_legacy_foot_fixed(_LegacyChoice):
     choices = ((False, "关"), (True, "开"))
 
 
+class OXALMCSTUDIO_MT_legacy_limb_style(Menu):
+    bl_label = "四肢弯折"
+
+    def draw(self, context):
+        target = instances.selected_legacy(context, getattr(context.window_manager, STATE_PROPERTY))
+        if target is None:
+            return
+        layout = cast(Any, self.layout)
+        layout.context_pointer_set("blockloom_style_rig", target.rig)
+        for value, title in enumerate(STYLE_LABELS):
+            op = layout.operator("oxal_mc_studio.quick_character_action", text=title)
+            op.action = "limb_style"
+            op.limb_style = value
+
+
 LEGACY_MENUS = (OXALMCSTUDIO_MT_legacy_arm, OXALMCSTUDIO_MT_legacy_leg,
                 OXALMCSTUDIO_MT_legacy_name, OXALMCSTUDIO_MT_legacy_leg_fixed,
                 OXALMCSTUDIO_MT_legacy_foot_fixed)
@@ -354,7 +367,7 @@ def draw_legacy_styles(layout: Any, target: Any, data: Any) -> None:
         if menu.field in {"name_enabled", "leg_fixed", "foot_fixed"}:
             row.enabled = can_edit(target, menu.field)
         current = data[menu.field]
-        caption = next((label for value, label in menu.choices if value == current), "混合／未确定")
+        caption = next((label for value, label in menu.choices if value == current), "请选择")
         row.label(text=menu.bl_label)
         row.menu(menu.__name__, text=caption)
 
@@ -373,8 +386,10 @@ def _compat_draw(ui: common.UI, box: Any, target: Any) -> None:
     if state.functions_open:
         functions.label(text="所选人模样式")
         from ..business.human.human_compat_controls import red_channel
-
         draw_legacy_styles(functions, target, data)
+        row = functions.row()
+        row.label(text="四肢弯折")
+        row.menu(OXALMCSTUDIO_MT_legacy_limb_style.__name__, text=STYLE_LABELS[target.rig.get(STYLE, 0)])
         channel = red_channel(target)
         if channel is not None:
             functions.prop(channel[0], channel[1], text="红温", slider=True)
@@ -429,25 +444,28 @@ def draw(layout: Any, context: Any) -> None:
     state = getattr(context.window_manager, STATE_PROPERTY)
     ui = common.UI(context, state, FIELDS)
     box = layout.box()
-    box.enabled = mutation_allowed()
-    if not mutation_allowed():
+    can_edit = mutation_allowed()
+    box.enabled = can_edit
+    if not can_edit:
         layout.label(text="渲染期间暂停人模修改", icon="RENDER_STILL")
-    try:
-        root = _selected(context, state)
-    except ValueError:
-        root = None
+    count = instances.status(ui, box, human_module.endpoint, "oxal.human", "人模")
+    root = legacy = None
     invalid_choice = ""
-    try:
-        legacy = instances.selected_legacy(context, state)
-        if legacy is None and not instances.has_human_choice(state):
-            legacy = human_compat.selected(context)
-    except ValueError as exc:
-        legacy = None
-        invalid_choice = str(exc)
+    explicit = instances.has_human_choice(state)
+    if count or explicit:
+        try:
+            root, legacy = instances.current_human(context, state)
+            if root is not None:
+                root = resolve_human(context.scene, str(root[INSTANCE]))
+            elif legacy is None and not explicit:
+                legacy = human_compat.selected(context)
+        except ValueError as exc:
+            root = legacy = None
+            invalid_choice = str(exc)
     version = legacy.version if legacy is not None else model_version(root) if root is not None else None
     compatible = legacy is not None or root is not None and version != CURRENT
-    instances.status(ui, box, human_module.endpoint, "oxal.human", "人模")
     instances.draw(ui, box, "human", (("导入", "IMPORT", "oxal_mc_studio.import_human", False), ("游标", "CURSOR", "oxal_mc_studio.import_human", True)),
+                   empty=count == 0,
                    caption="选中：V" + version if version else "选中：—",
                    description="已开启兼容模式" if compatible else "")
     box.label(text="最新版：V" + CURRENT)
@@ -481,10 +499,11 @@ def draw(layout: Any, context: Any) -> None:
         for name in ("arm_mode", "leg_mode", "name_enabled", "leg_fixed", "foot_fixed"):
             functions.prop(state, "edit_" + name if root else name)
         if root:
+            functions.prop(state, "edit_limb_style")
             redness = functions.row(align=True)
             _prop(redness, root, "red", "红温")
             _button(redness, "", "red_key", "KEY_HLT")
-            _button(functions, "应用样式与姿态固定", "apply_style", "CHECKMARK")
+            functions.operator("oxal_mc_studio.apply_human_style", text="应用样式与姿态固定", icon="CHECKMARK")
             functions.label(text="修改脚腕初始绑定前请保持无 Action/NLA", icon="INFO")
         armor = ui.section(functions, "armor_open", "SHADING_RENDERED")
         if armor is not None:
@@ -570,7 +589,12 @@ def draw(layout: Any, context: Any) -> None:
             _library(armor, state, "armor")
         layer = ui.section(functions, "layer_open", "MOD_SOLIDIFY")
         if layer is not None and root:
-            for name in ("layer_enabled", "outer", "inner", "random_enabled", "random_factor", "height_ratio", "seed", "center_falloff", "center_range"):
+            _prop(layer, root, "layer_enabled")
+            controls = parameter_owner(root)
+            for name in ("layer_fit", "pixel_thickness"):
+                if "oxal_human_" + name in controls:
+                    layer.prop(controls, path(name), text=PARAMETERS[name][0], slider=True)
+            for name in ("outer", "inner", "random_enabled", "random_factor", "height_ratio", "seed", "center_falloff", "center_range"):
                 _prop(layer, root, name)
         outline = ui.section(functions, "outline_open", "MOD_SOLIDIFY")
         if outline is not None and root:
@@ -591,12 +615,12 @@ def draw(layout: Any, context: Any) -> None:
                 _button(outline, "启用人模描边", "outline_prepare", "MOD_SOLIDIFY")
         back = ui.section(functions, "back_open", "OUTLINER_OB_ARMATURE")
         if back is not None and root:
-            current = model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9"}
+            current = model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15"}
             back.label(text="背饰模式（切换时增删专属部件）")
             row = back.row(align=True)
             for value, label in enumerate(("关闭", "鞘翅", "披风") if current else ("关闭", "鞘翅", "单段", "五段")):
                 _back_button(row, label, "parameters", values_json=json.dumps({"back_mode": value}), depress=parameter_owner(root).get("oxal_human_back_mode") == value)
-            from ..business.human.human import rig_of
+
             from ..business.human.human_back import control
 
             current_mode = parameter_owner(root).get("oxal_human_back_mode", 0)
@@ -648,7 +672,7 @@ def draw(layout: Any, context: Any) -> None:
 def register() -> None:
     registered = []
     try:
-        for cls in (OXALMCSTUDIO_PG_human_file, OXALMCSTUDIO_UL_human_files, *LEGACY_MENUS):
+        for cls in (OXALMCSTUDIO_PG_human_file, OXALMCSTUDIO_UL_human_files, *LEGACY_MENUS, OXALMCSTUDIO_MT_legacy_limb_style):
             bpy.utils.register_class(cls)
             registered.append(cls)
         common.register_state(OXALMCSTUDIO_PG_human_ui, STATE_PROPERTY)
@@ -660,5 +684,5 @@ def register() -> None:
 
 def unregister() -> None:
     common.unregister_state(OXALMCSTUDIO_PG_human_ui, STATE_PROPERTY)
-    for cls in reversed((OXALMCSTUDIO_PG_human_file, OXALMCSTUDIO_UL_human_files, *LEGACY_MENUS)):
+    for cls in reversed((OXALMCSTUDIO_PG_human_file, OXALMCSTUDIO_UL_human_files, *LEGACY_MENUS, OXALMCSTUDIO_MT_legacy_limb_style)):
         bpy.utils.unregister_class(cls)

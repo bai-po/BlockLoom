@@ -36,15 +36,14 @@ def mesh_additions(obj):
         if (name in topology or name in mesh.uv_layers or name.startswith((".select_", ".hide_", ".uv_select_"))
                 or not len(attribute.data)):
             continue
-        values = []
-        for item in attribute.data:
-            fields = {}
-            for prop in item.bl_rna.properties:
-                if prop.identifier == "rna_type" or prop.type not in {"BOOLEAN", "INT", "FLOAT", "STRING"}:
-                    continue
-                value = getattr(item, prop.identifier)
-                fields[prop.identifier] = tuple(value) if prop.is_array else value
-            values.append(fields)
+        data = attribute.data
+        # Every element of a mesh attribute has the same RNA layout.
+        scalar, vector = [], []
+        for prop in data[0].bl_rna.properties:
+            if prop.identifier != "rna_type" and prop.type in {"BOOLEAN", "INT", "FLOAT", "STRING"}:
+                (vector if prop.is_array else scalar).append(prop.identifier)
+        values = [{**{key: getattr(item, key) for key in scalar},
+                   **{key: tuple(getattr(item, key)) for key in vector}} for item in data]
         attributes[name] = [attribute.data_type, attribute.domain, digest(values)]
     weights = [[vertex.index, [(obj.vertex_groups[group.group].name, group.weight) for group in vertex.groups]]
                for vertex in mesh.vertices if vertex.groups]
@@ -81,7 +80,7 @@ def control_rig(root):
 
 
 def record(root, *, create=False, transaction=None):
-    from .assets import members
+    from .assets import is_mesh_root, members
     rig = control_rig(root)
     references = {key:value for key,value in root.get("oxal_mc_studio_contract_refs",{}).items() if value is not None}
     used_references = set()
@@ -102,7 +101,7 @@ def record(root, *, create=False, transaction=None):
         references[key] = value
         used_references.add(key)
         return key
-    mesh_root = (root.type == "MESH" and root.get("oxal_mc_studio_image_root_schema") == 1)
+    mesh_root = is_mesh_root(root)
     child_drivers = []
     hierarchy = []
     for obj in members(root):

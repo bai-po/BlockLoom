@@ -21,6 +21,7 @@ ADAPTER = "oxal_mc_studio_pbr_adapter"
 ROLE = "oxal_mc_studio_pbr_texture_role"
 SOURCE = "oxal_mc_studio_pbr_source"
 RESOURCE = Path(__file__).resolve().parents[2] / "asset/library/pbr/crafter_pbr.blend"
+BLOCK_ROUGHNESS = 0.75
 _RAW = ("Normal", "Normal Alpha", "PBR", "PBR Alpha")
 _DECODED = (
     ("Parsed Normal", "NodeSocketVector", (0.0, 0.0, 1.0)),
@@ -217,6 +218,110 @@ def install(transaction, material, path, *, key="", scene=None, format=DEFAULT_F
     return refresh(transaction, material, path, key=key, scene=scene, format=format, tree=tree, maps=maps)
 
 
+_PARALLAX = "blockloom_parallax_node"
+
+
+def remove_parallax(tree):
+    for node in tuple(tree.nodes):
+        if node.get(_PARALLAX) != "offset":
+            continue
+        upstream = node.inputs[0].links
+        if upstream and upstream[0].from_node.get(_PARALLAX) != "uv":
+            original = upstream[0].from_socket
+            for link in tuple(node.outputs[0].links):
+                tree.links.new(original, link.to_socket)
+    for node in tuple(tree.nodes):
+        if node.get(_PARALLAX):
+            tree.nodes.remove(node)
+
+
+def _parallax_group(transaction, normal):
+    import numpy as np
+
+    pixels = np.empty(len(normal.image.pixels), dtype=np.float32)
+    normal.image.pixels.foreach_get(pixels)
+    if np.all(pixels[3::4] >= .9999):
+        return None
+
+    template = "BlockLoom Crafter Parallax"
+    with cast(Any, bpy.data.libraries.load)(str(RESOURCE.with_name("crafter_parallax.blend")), link=False) as (_, loaded):
+        loaded.node_groups = [template]
+    group = cast(bpy.types.ShaderNodeTree, loaded.node_groups[0])
+    pending, seen = [group], set()
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        transaction.track(current)
+        current.use_fake_user = False
+        pending.extend(node.node_tree for node in current.nodes
+                       if isinstance(node, bpy.types.ShaderNodeGroup) and node.node_tree is not None)
+    for sample in group.nodes:
+        if isinstance(sample, bpy.types.ShaderNodeTexImage):
+            sample.image = normal.image
+            if sample.extension != normal.extension:
+                sample.extension = normal.extension
+    return group
+
+
+def _parallax(transaction, tree, normal):
+    cache = getattr(transaction, "pbr_parallax", {})
+    key = (getattr(transaction, "owner", None), normal.image, normal.extension)
+    if key not in cache:
+        cache[key] = _parallax_group(transaction, normal)
+    group = cache[key]
+    if group is None:
+        return
+
+    def new(kind, role="helper"):
+        node = tree.nodes.new(kind)
+        node[_PARALLAX] = role
+        return node
+
+    connect = tree.links.new
+    uv = new("ShaderNodeTexCoord", "uv").outputs["UV"]
+    solver = new("ShaderNodeGroup")
+    solver.node_tree = group
+    solver.label = "Crafter 视差 · 30 步 / 3 次二分"
+    strength = new("ShaderNodeValue")
+    strength.label = "视差深度（0 关闭）"
+    strength.outputs[0].default_value = .25
+    connect(strength.outputs[0], solver.inputs["Depth"])
+    normal_uv = normal.inputs["Vector"].links
+    start = normal_uv[0].from_socket if normal_uv else uv
+    if start.node.name.endswith("Current Mapping"):
+        mapping = start.node
+        start = mapping.inputs[0].links[0].from_socket
+        solver.inputs["Frame Scale"].default_value = mapping.inputs[1].default_value
+        connect(mapping.inputs[2].links[0].from_socket, solver.inputs["Frame Offset"])
+    connect(start, solver.inputs["UV"])
+    delta = new("ShaderNodeVectorMath")
+    delta.operation = "SUBTRACT"
+    connect(solver.outputs["UV"], delta.inputs[0])
+    connect(start, delta.inputs[1])
+    for sampler in tuple(tree.nodes):
+        if sampler.type != "TEX_IMAGE":
+            continue
+        if not (sampler.name == "OXAL Source Texture" or sampler.get(ROLE)
+                or (sampler.name.startswith(("OXAL Animation ", "OXAL PBR ")) and sampler.name.endswith("Next Texture"))):
+            continue
+        links = sampler.inputs["Vector"].links
+        original = links[0].from_socket if links else uv
+        shift = delta.outputs[0]
+        if original.node.name.endswith(("Current Mapping", "Next Mapping")):
+            scale = new("ShaderNodeVectorMath")
+            scale.operation = "MULTIPLY"
+            connect(shift, scale.inputs[0])
+            scale.inputs[1].default_value = original.node.inputs[1].default_value
+            shift = scale.outputs[0]
+        add = new("ShaderNodeVectorMath", "offset")
+        add.operation = "ADD"
+        connect(original, add.inputs[0])
+        connect(shift, add.inputs[1])
+        connect(add.outputs[0], sampler.inputs["Vector"])
+
+
 def refresh(transaction, material, path, *, key="", scene=None, format=None, tree=None, maps=None):
     """Replace owned companion samplers in the caller's explicit transaction."""
     from . import asset_geometry as geometry
@@ -225,6 +330,7 @@ def refresh(transaction, material, path, *, key="", scene=None, format=None, tre
     tree = tree or material.node_tree
     if not compatible(material, tree=tree):
         raise ValueError("请先明确升级此资产的 PBR 材质")
+    remove_parallax(tree)
     adapter = next(node for node in tree.nodes if node.get(ADAPTER))
     if adapter.node_tree not in transaction.ids:
         adapter.node_tree = transaction.track(adapter.node_tree.copy())
@@ -233,6 +339,21 @@ def refresh(transaction, material, path, *, key="", scene=None, format=None, tre
         raise ValueError("PBR 适配器已被改写，未替换用户节点")
     parser.node_tree = _parser(transaction, format)
     material[PROPERTY] = format
+    maps = companions(path) if maps is None else maps
+    if key.partition(":")[-1].startswith("block/"):
+        # Normal-only packs also need the ordinary block finish. The parser
+        # still supplies IOR, AO and the other channels in both cases.
+        group = adapter.node_tree
+        output = next(n for n in group.nodes if n.type == "GROUP_OUTPUT" and n.is_active_output)
+        roughness = output.inputs["Roughness"]
+        if not roughness.links or roughness.links[0].from_socket == parser.outputs["Roughness"]:
+            if "pbr" in maps:
+                if not roughness.is_linked:
+                    group.links.new(parser.outputs["Roughness"], roughness)
+            else:
+                for link in tuple(roughness.links):
+                    group.links.remove(link)
+                roughness.default_value = BLOCK_ROUGHNESS
     adapter.inputs["PBR"].default_value = (.5, .04 if format == DEFAULT_FORMAT else 0, 0, 1)
     for name in _RAW:
         for link in tuple(adapter.inputs[name].links):
@@ -247,15 +368,20 @@ def refresh(transaction, material, path, *, key="", scene=None, format=None, tre
                                      prefix="OXAL PBR " + role + " Animation ")
         tree.nodes.remove(node)
     source = tree.nodes["OXAL Source Texture"]
-    for role, image_path in (companions(path) if maps is None else maps).items():
+    image_cache = getattr(transaction, "pbr_images", {})
+    for role, image_path in maps.items():
         node = tree.nodes.new("ShaderNodeTexImage")
         node.name = "OXAL PBR " + role + " Texture"
         node[ROLE] = role
-        image = transaction.track(bpy.data.images.load(str(image_path), check_existing=False))
-        if image.size[0] < 1 or image.size[1] < 1:
-            raise ValueError("PBR 配套贴图无法解码：" + image_path.name)
-        image.colorspace_settings.name = "Non-Color"
-        image.pack()
+        cache_key = (getattr(transaction, "owner", None), image_path.resolve())
+        image = image_cache.get(cache_key)
+        if image is None:
+            image = transaction.track(bpy.data.images.load(str(image_path), check_existing=False))
+            if image.size[0] < 1 or image.size[1] < 1:
+                raise ValueError("PBR 配套贴图无法解码：" + image_path.name)
+            image.colorspace_settings.name = "Non-Color"
+            image.pack()
+            image_cache[cache_key] = image
         node.image = image
         node.interpolation, node.extension = "Closest", source.extension
         suffix = image_path.stem[len(Path(path).stem):]
@@ -273,4 +399,7 @@ def refresh(transaction, material, path, *, key="", scene=None, format=None, tre
         tree.links.new(node.outputs["Alpha"], adapter.inputs[alpha_name])
         geometry.configure_animation(material, image_path, scene=scene, image_node=node, tree=tree,
                                      prefix="OXAL PBR " + role + " Animation ")
+    normal = tree.nodes.get("OXAL PBR normal Texture")
+    if normal is not None and format == DEFAULT_FORMAT:
+        _parallax(transaction, tree, normal)
     return material

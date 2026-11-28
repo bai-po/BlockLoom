@@ -77,6 +77,45 @@ def preserve_shared_skin(transaction, rig, objects):
     mesh.update()
 
 
+def limit_skin_to_eye_rows(transaction, rig, objects):
+    """Limit stationary skin-tile UV edits to the eye rows of each head."""
+    head, = [obj for obj in objects if obj.type == "MESH" and "V3_HeadVariant" in obj.data.attributes]
+    mesh = head.data
+    if transaction.owner is not None:
+        from ...util.ownership import require_no_external_users, require_owned
+        require_owned(transaction.owner, (head, mesh))
+        require_no_external_users(cast(bpy.types.Scene, bpy.context.scene), transaction.owner, (mesh,))
+    transform = rig.matrix_world.inverted() @ head.matrix_world
+    heights = [(transform @ p.co).z for p in mesh.shape_keys.reference_key.data]
+    variants = mesh.attributes["V3_HeadVariant"].data
+    regions = mesh.attributes[_REGION].data
+    raw_head = [heights[i] for poly in mesh.polygons if variants[poly.index].value == 7 for i in poly.vertices]
+    top = max(raw_head)
+    cell = (top - min(raw_head)) / 8
+    # Row zero is the forehead. T0 uses its original rig, T5 has a dedicated
+    # per-pixel shader, and T7 displays the painted face.
+    eye_rows = {1: (4, 6), 2: (3, 5), 3: (6, 7), 4: (5, 6), 6: (3, 4)}
+    outside = {}
+    for face in mesh.polygons:
+        role = regions[face.index].value
+        rows = eye_rows.get(variants[face.index].value)
+        if rows is None or abs(role) <= 1:
+            continue
+        row = (top - sum(heights[i] for i in face.vertices) / len(face.vertices)) / cell
+        if not rows[0] <= row < rows[1]:
+            outside[face.index] = role
+
+    def restore():
+        for index, role in outside.items():
+            mesh.attributes[_REGION].data[index].value = role
+        mesh.update()
+
+    transaction.on_rollback(restore)
+    for index in outside:
+        regions[index].value = 0
+    mesh.update()
+
+
 def _graph(group):
     nodes, link = group.nodes, group.links.new
     source, = [n for n in nodes if n.type == "GROUP_INPUT"]
@@ -316,3 +355,64 @@ def refine_middle_eye_uv(transaction, objects):
         target = driver.variables.new().targets[0]
         target.id_type, target.id = "KEY", keys
         target.data_path = keys.key_blocks[f"T5::闭{side}眼"].path_from_id("value")
+
+
+def preserve_middle_brow_uv(transaction, objects):
+    """Use the authored material coordinates on T5's moving eyebrow and eye tiles."""
+    head, = [obj for obj in objects if obj.type == "MESH" and "V3_HeadVariant" in obj.data.attributes]
+    mod = head.modifiers["白珀 · 黑脸渐变"]
+    old = mod.node_group
+    if old.get("bp_middle_brow_uv"):
+        return
+    mesh = head.data
+    if transaction.owner is not None:
+        from ...util.ownership import require_no_external_users, require_owned
+        require_owned(transaction.owner, (head, mesh, old))
+        require_no_external_users(cast(bpy.types.Scene, bpy.context.scene), transaction.owner, (mesh,))
+    attr_name = "BP_MiddleEyeNativeUV"
+    if attr_name in mesh.attributes:
+        raise ValueError("中位小眼已有同名眉眼区域")
+    attr = mesh.attributes.new(attr_name, "BOOLEAN", "FACE")
+    transaction.on_rollback(lambda: mesh.attributes.remove(mesh.attributes[attr_name]))
+
+    # V6_CurrentSkinUV.z is the per-face opt-in for the T5 projection. A
+    # closed eye can project the adjacent eyebrow texel as well, so restore
+    # the native UV on the two eye windows and on their eyebrow tiles.
+    shadow = mesh.attributes["BP_FaceShadowCoordinates"].data
+    slots = mesh.attributes["V3_HeadVariant"].data
+    for face in mesh.polygons:
+        if slots[face.index].value != 5:
+            continue
+        coords = [shadow[i].vector for i in face.loop_indices]
+        if max(co.z for co in coords) < .5:
+            continue
+        xs, ys = [co.x for co in coords], [co.y for co in coords]
+        eye_columns = any(max(xs) > low + 1e-5 and min(xs) < high - 1e-5
+                          for low, high in ((-.375, -.125), (.125, .375)))
+        if eye_columns and max(ys) > -.125 + 1e-5 and min(ys) < .125 - 1e-5:
+            attr.data[face.index].value = True
+
+    group = transaction.track(old.copy())
+    transaction.on_rollback(lambda: setattr(mod, "node_group", old))
+    mod.node_group = group
+    nodes, link = group.nodes, group.links.new
+    output, = [n for n in nodes if n.type == "GROUP_OUTPUT" and n.is_active_output]
+    packed = output.inputs[0].links[0].from_socket
+    original = nodes.new("GeometryNodeInputNamedAttribute")
+    original.data_type = "FLOAT_VECTOR"
+    original.inputs["Name"].default_value = _SKIN_UV
+    native = nodes.new("ShaderNodeVectorMath")
+    native.operation = "MULTIPLY"
+    link(original.outputs["Attribute"], native.inputs[0])
+    native.inputs[1].default_value = (1, 1, 0)
+    selection = nodes.new("GeometryNodeInputNamedAttribute")
+    selection.data_type = "BOOLEAN"
+    selection.inputs["Name"].default_value = attr_name
+    store = nodes.new("GeometryNodeStoreNamedAttribute")
+    store.domain, store.data_type = "CORNER", "FLOAT_VECTOR"
+    store.inputs["Name"].default_value = _SKIN_UV
+    link(packed, store.inputs["Geometry"])
+    link(selection.outputs["Attribute"], store.inputs["Selection"])
+    link(native.outputs["Vector"], store.inputs["Value"])
+    link(store.outputs["Geometry"], output.inputs[0])
+    group["bp_middle_brow_uv"] = True

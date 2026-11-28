@@ -48,6 +48,10 @@ class NativeArmorContract:
                 self.object_roles.setdefault((item.type, dependency_identity(item)), []).append(item)
         require_owned(root, (root, self.rig, self.rig.data, self.controls))
 
+    @staticmethod
+    def _missing_rim_dependency(item):
+        raise ValueError("护腿腰口缺少实例原有资源：" + item.name)
+
     def _owned(self, value):
         if value not in self.checked:
             require_owned(self.root, (value,))
@@ -189,15 +193,67 @@ class NativeArmorContract:
             "key_drivers": self._value(drivers.capture(obj.data.shape_keys)["curves"], actual) if obj.data.shape_keys else (),
         }
 
-    def validate(self, obj, reference):
+    def validate(self, obj, reference, *, legacy_stack=()):
         from .human import _prepare_controls
+        from .human_armor import (
+            BOOT_BINDING,
+            bind_boot,
+            bind_legacy_leg_plate,
+            leg_plate_bone,
+            model_uses_leg_plates,
+        )
+        from .human_parts import _leg_driver_matches
 
         if reference is None:
             raise ValueError("盔甲缺少同版本不可变原生模板，未移除：" + obj.name)
         # Only this operation's unpublished library reference is prepared. The
         # actual object is never rewritten or signed to make a mismatch pass.
         _prepare_controls(self.root, self.rig, objects=(reference,))
+        bone = leg_plate_bone(obj)
+        if bone and model_uses_leg_plates(self.root):
+            if legacy_stack:
+                from .native_ankle import _ANKLE_MODIFIER, _GROUPS, add_ankle_stack
+
+                body = self.object_roles[("MESH", bone[0] + "腿")][0]
+                knee = next(m for m in reference.modifiers if m.type == 'LATTICE')
+                trees = [body.modifiers[name].node_group for name in _GROUPS]
+                helper = body.modifiers[_ANKLE_MODIFIER].object
+                add_ankle_stack(reference, knee, self.rig.data.bones[bone[0] + ".小腿IK"], trees, helper)
+                # Some released paths prepared visibility after binding, some
+                # before. The full comparison still rejects partial/custom drives.
+                first = obj.modifiers.get(_GROUPS[0])
+                if first and obj.animation_data and obj.animation_data.drivers.find(first.path_from_id("show_viewport")):
+                    _prepare_controls(self.root, self.rig, objects=(reference,))
+            if obj.parent_type == 'BONE':
+                bind_legacy_leg_plate(reference, self.rig)
+            elif obj.get(BOOT_BINDING) == 1:
+                bind_boot(reference, self.rig)
+        from ..asset.segmented_limbs import _CAP, _CUT, bind_segments, is_legacy_capture
+        if obj.modifiers.get(_CUT) and not reference.modifiers.get(_CUT):
+            def unexpected(item):
+                raise ValueError("盔甲分段绑定缺少实例原有资源：" + item.name)
+            old_cap = obj.modifiers.get(_CAP)
+            template = old_cap.node_group if old_cap and old_cap.type == 'NODES' else None
+            bind_segments(self.root, self.rig, (reference,), unexpected,
+                          reference_capture=template if is_legacy_capture(template) else None)
+            if template and template.get("blockloom_cap_revision") and obj.material_slots:
+                from ...util.geometry_nodes import set_input
+                from ..asset.segmented_limbs import armor_atlas
+
+                cap = reference.modifiers[_CAP]
+                set_input(cap, cap.node_group.interface.items_tree["Image"].identifier,
+                          armor_atlas(obj.material_slots[0].material))
+        from .armor_rim import FOLLOW, SEGMENT_BASE, bind_rims
+        if obj.modifiers.get(FOLLOW) and not reference.modifiers.get(FOLLOW):
+            bind_rims(self.root, self.rig, (reference,), self._missing_rim_dependency,
+                      segment_base=SEGMENT_BASE in obj.modifiers)
         expected, actual = self._snapshot(reference, False), self._snapshot(obj, True)
+        if actual["drivers"] != expected["drivers"] and len(actual["drivers"]) == len(expected["drivers"]):
+            prefixes = tuple(m.path_from_id() + suffix for m in reference.modifiers if m.type == "NODES"
+                             for suffix in (".", "["))
+            if all(_leg_driver_matches(a, e, True, prefixes)
+                   for a, e in zip(actual["drivers"], expected["drivers"], strict=True)):
+                actual["drivers"] = expected["drivers"]
         changed = [name for name in expected if expected[name] != actual[name]]
         if changed:
             raise ValueError("盔甲原生修改器／约束／绑定／驱动含用户修改，未移除：" + obj.name + "（" + "、".join(changed) + "）")

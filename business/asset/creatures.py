@@ -5,6 +5,7 @@ import math
 from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import bpy
 from mathutils import Vector
@@ -29,11 +30,15 @@ from ...util.resources import (
     resolve_view_layer,
 )
 
+if TYPE_CHECKING:
+    from bpy.stub_internal.rna_enums import CollectionColorItems
+
 ROOT = Path(__file__).resolve().parents[2] / "asset" / "creature"
-LIBRARY = ROOT / "creatures_0_1_2.blend"
+LIBRARY = ROOT / "creatures_0_1_31.blend"
 CREATURE_ID = "blockloom.creature"
-CREATURE_VERSION = "0.1.2"
-CREATURE_REVISION = 4
+CREATURE_SOURCE_VERSION = "0.1.31"
+CREATURE_VERSION = "0.1.32"
+CREATURE_REVISION = 6
 RIG = "blockloom_creature_rig"
 
 
@@ -42,8 +47,9 @@ def catalog():
     return json.loads((ROOT / "catalog.json").read_text(encoding="utf8"))
 
 
-GROUPS = {"亡灵生物": "COLOR_01", "袭击生物": "COLOR_03", "村民": "COLOR_04",
-          "猪灵": "COLOR_02", "末地生物": "COLOR_06", "动物": "COLOR_05", "幼年体": "COLOR_07"}
+GROUPS: "dict[str, CollectionColorItems]" = {"亡灵生物": "COLOR_01", "袭击生物": "COLOR_03", "村民": "COLOR_04",
+          "猪灵": "COLOR_02", "末地生物": "COLOR_06", "动物": "COLOR_05", "幼年体": "COLOR_07",
+          "傀儡": "COLOR_08", "幽匿生物": "COLOR_06", "嘎枝": "COLOR_05", "精灵": "COLOR_04"}
 
 
 def categories(name):
@@ -83,6 +89,12 @@ def instances(scene):
                  if root.get(ASSET_ID) == CREATURE_ID and owns(root, root))
 
 
+def find_instance(scene, identity):
+    matches = [root for root in instances(scene) if root.get(INSTANCE) == identity]
+    if len(matches) != 1:
+        raise ValueError("生物实例已移除或标识重复")
+    return matches[0]
+
 def selected_instance(scene, selection):
     selected = set(selection)
     if not selected:
@@ -121,14 +133,23 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         raise ValueError("该生物实例已存在")
     with AppendTransaction(LIBRARY) as txn, ExitStack() as links:
         root = txn.append_collection(name)
+        from . import creature_packs
         from .creature_parts import use_double_sided_materials
         use_double_sided_materials(txn)
+        digest = options.get("pack_digest", scene.get("oxal_mc_studio_future_pack", ""))
+        if digest:
+            creature_packs.replace(root, digest, txn.track)
+        root[creature_packs.PACK] = digest
         rigs = [
             obj
             for obj in root.all_objects
-            if obj.type == "ARMATURE" and obj.get("oxal_humanoid_mob")
+            if obj.type == "ARMATURE" and (
+                obj.get("oxal_humanoid_mob")
+                or (root.get("blockloom_native_creature")
+                    and obj.get("资产ID") == "mob/" + root["blockloom_creature_key"])
+            )
         ]
-        if len(rigs) != 1 or root.get("blockloom_creature_version") != CREATURE_VERSION:
+        if len(rigs) != 1 or root.get("blockloom_creature_version") != CREATURE_SOURCE_VERSION:
             raise ValueError("生物资源版本或骨架不匹配")
         rig = rigs[0]
         for key in (
@@ -147,6 +168,7 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
             CREATURE_VERSION,
             identity,
         )
+        root["blockloom_creature_version"] = CREATURE_VERSION
         root[RIG] = rig
         root["blockloom_creature_asset_revision"] = CREATURE_REVISION
         # Compute the authored origin from local transforms even before the dependency graph sees the new collection.
@@ -162,6 +184,9 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         copied = {}
         if source_rig is not None:
             from ..human.human_migrate_animation import copy_animation
+            from .limb_styles import STYLE
+            if STYLE in source_rig:
+                rig[STYLE] = int(source_rig[STYLE])
             rig.rotation_mode = source_rig.rotation_mode
             if bake_parent:
                 rig.matrix_world = source_rig.matrix_world.copy()
@@ -178,15 +203,24 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         library = library_parent(scene, links.callback)
         group = subgroup(library, "生物", "COLOR_05", links.callback)
         kind = categories(name)[-1]
-        parent = subgroup(group, kind, GROUPS[kind], links.callback)
+        if kind is None or kind not in GROUPS:
+            raise ValueError("未知生物资源分组：" + name)
+        color = GROUPS[kind]
+        parent = subgroup(group, kind, color, links.callback)
         from .creature_parts import name_component
         for child in root.children:
             name_component(child)
         root.name = display_name(name)
-        root.color_tag = GROUPS[kind]
+        root.color_tag = color
         parent.children.link(root)
         layer = resolve_view_layer(scene)
         layer.update()
+        from .creature_controls import ensure as ensure_creature_controls
+        from .creature_head_squish import ensure as ensure_head_squish
+        from .creature_limb_styles import ensure_creature
+        ensure_creature(root, rig, tuple(root.all_objects), txn.track)
+        ensure_head_squish(root, rig, tuple(root.all_objects), txn.track)
+        ensure_creature_controls(root, rig, tuple(root.all_objects), txn.track)
         if not any(obj.type == "MESH" and not obj.hide_render and obj.visible_get(view_layer=layer)
                    for obj in root.all_objects):
             raise ValueError("生物身体网格在当前视图层不可见，已撤回导入")
@@ -223,12 +257,27 @@ def _style(scene, root, rig, field, value):
     from .asset_geometry import Creation
     from .creature_parts import apply_option
 
+    if field == "limb_style":
+        from ..human.human_back import object_mode
+        from .limb_styles import STYLE
+        from .segmented_limbs import apply_creature_style
+        if type(value) is not int or value not in (0, 1, 2):
+            raise ValueError("四肢弯折档位无效")
+        require_property_edit(rig, f'["{STYLE}"]')
+        if bpy.context.mode == "POSE":
+            with object_mode(root, rig):
+                apply_creature_style(scene, root, rig, value)
+        else:
+            apply_creature_style(scene, root, rig, value)
+        return
     if field in {"arm_mode", "leg_mode", "name", "player_arms",
                  "armor_ALL", "armor_HEAD", "armor_CHEST", "armor_LEGS", "armor_FEET"} and root.get("blockloom_parts_version"):
         apply_option(scene, root, rig, field, value)
         return
 
     if field in {"arm_mode", "leg_mode"}:
+        from ..human.human_back import object_mode
+        from .segmented_limbs import sync_native_official_segmented
         key, modes = (
             ("blockloom_slim", ("WIDE", "SLIM"))
             if field == "arm_mode"
@@ -239,6 +288,12 @@ def _style(scene, root, rig, field, value):
         require_property_edit(rig, f'["{key}"]')
         rig[key] = value == modes[1]
         rig.update_tag()
+        if field == "leg_mode":
+            if bpy.context.mode == "POSE":
+                with object_mode(root, rig):
+                    sync_native_official_segmented(scene, root, rig)
+            else:
+                sync_native_official_segmented(scene, root, rig)
         return
     if field not in {"leg_fixed", "foot_fixed"} or type(value) is not bool:
         raise ValueError("未知的生物基础设置")
@@ -262,14 +317,7 @@ def edit(scene, options):
     from ..human.human import bind_rig_items
 
     ensure_mutation_allowed()
-    roots = [
-        c
-        for c in scene.collection.children_recursive
-        if c.get(INSTANCE) == options["instance"] and c.get(ASSET_ID) == CREATURE_ID
-    ]
-    if len(roots) != 1 or not owns(roots[0], roots[0]):
-        raise ValueError("生物实例已移除或标识重复")
-    root = roots[0]
+    root = find_instance(scene, options["instance"])
     rig = root.get(RIG)
     if (
         not rig

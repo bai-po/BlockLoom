@@ -46,6 +46,24 @@ def _snapshot(context: Context, action, destination="", *, part="", enabled=Fals
     )
     from ..business.outline import stylized
 
+    if action == "POSE_CONTROLS" and instance:
+        return {"action": action, "creature_instance": instance}
+    if action == "SPORE_RANGE":
+        root = root_of(context.object)
+        if root is None or "blockloom_spore_mesh_radius" not in root:
+            raise ValueError("请选择孢子粒子实例")
+        return {"action": action, "instance": root[INSTANCE], "radius": root["范围半径"], "density": root["密度倍率"]}
+    if action == "PARTICLE_LEAF":
+        root = root_of(context.object)
+        if root is None:
+            raise ValueError("请选择落叶实例")
+        return {"action": action, "instance": root[INSTANCE], "variant": destination}
+    if action == "PARTICLE_IMPORT":
+        if not 0 <= state.particle_index < len(state.particle_rows) or destination not in {"ORIGIN","CURSOR"}:
+            raise ValueError("请选择粒子及导入位置")
+        position = scene.cursor.location
+        return {"action":"IMPORT", "identifier":state.particle_rows[state.particle_index].identifier,
+                "special":True, "destination":destination, "position":[position.x, position.y, position.z]}
     if action in stylized.ACTIONS:
         from ..business.outline.compositor import exclusion_targets
 
@@ -111,6 +129,7 @@ def _snapshot(context: Context, action, destination="", *, part="", enabled=Fals
         "destination": requested_destination,
         "position": [scene.cursor.location[axis] for axis in range(3)],
         "special": state.special,
+        "mining_cracks": state.mining_cracks,
         "shape": int(state.shape_choice or "0"),
         "complete_structure": state.complete_structure,
         "search": state.search,
@@ -133,12 +152,25 @@ def _snapshot(context: Context, action, destination="", *, part="", enabled=Fals
     if 0 <= state.index < len(state.rows):
         options["identifier"] = state.rows[state.index].identifier
     options["state"] = {row.key: row.value for row in state.variants}
+    if action == "IMPORT" and state.variant_instance and state.variant_identifier != options.get("identifier"):
+        from ..business.asset.asset_catalog import default_state
+
+        identifier = options.get("identifier")
+        options.update(state=default_state(identifier) if identifier else {}, shape=0, complete_structure=True)
     selected = {
         root[INSTANCE]
         for obj in context.selected_objects
         if (root := root_of(obj)) is not None
     }
     options["instances"] = sorted(selected)
+    if action in {"PACK_APPLY", "PACK_RESTORE"}:
+        from ..business.asset import creatures
+
+        objects = set(context.selected_objects)
+        options["creature_instances"] = sorted(
+            root[INSTANCE] for root in creatures.instances(scene)
+            if objects.intersection(root.all_objects)
+        )
     active = root_of(context.object)
     if requested_destination in {"SLOT", "DISPLAY"} and action in {"IMPORT", "IMAGE"}:
         from ..business.asset.asset_targets import selected_targets
@@ -152,11 +184,15 @@ def _snapshot(context: Context, action, destination="", *, part="", enabled=Fals
         options["shape"] = 0
     if active is not None:
         options["instance"] = active[INSTANCE]
-        if action in {"REBUILD","REPAIR","PARTICLES_REBUILD"}:
-            from ..business.asset.asset_extensions import particles_module
-            particle_tool=particles_module(active)
-            if particle_tool is not None:
-                options["particles_window"]=particle_tool.request(scene,active,options)
+    if action == "ADD_MINING":
+        if active is None:
+            raise ValueError("请先选择场景中的方块实例")
+        return {"action": action, "instance": active[INSTANCE]}
+    if active is not None and action in {"REBUILD","REPAIR","PARTICLES_REBUILD"}:
+        from ..business.asset.asset_extensions import particles_module
+        particle_tool=particles_module(active)
+        if particle_tool is not None:
+            options["particles_window"]=particle_tool.request(scene,active,options)
     if action == "ARROW_BAKE":
         options["frame_start"]=int(scene.frame_start)
         options["frame_end"]=int(scene.frame_end)
@@ -429,9 +465,8 @@ class OXALMCSTUDIO_OT_quick_move(Operator):
     bl_options = {"INTERNAL"}  # noqa: RUF012
 
     def invoke(self, context: Any, event: Event) -> "set[OperatorReturnItems]":
-        from ..business.human.viewport_pose import offset
         from ..business.human.viewport_pose import target as pose_target
-        from ..ui.workbench import card_layout, explicitly_open, selected_character
+        from ..ui.workbench import card_layout, selected_character
         from ..ui.workbench_card import BACKGROUND, TITLE, hit_part
 
         origin = []
@@ -440,17 +475,17 @@ class OXALMCSTUDIO_OT_quick_move(Operator):
             return {"PASS_THROUGH"}
         wm = context.window_manager
         target = selected_character(context)
-        role = target and origin and (not explicitly_open(context, target) or wm.blockloom_workbench_page == "CHARACTER")
+        role = bool(target and origin)
         self._role_target = pose_target(*target) if role and target else None
         self._scene_uid = context.scene.session_uid
         self.prop = ("blockloom_character_preview_offset" if role else
                      "blockloom_character_offset" if origin else "blockloom_workbench_position")
         self.previous = tuple(getattr(wm, self.prop)) if wm.is_property_set(self.prop) else None
-        if role and target:
-            wm.blockloom_character_preview_offset = tuple(offset(target[1]))
-            wm.blockloom_character_drag = str(target[1].session_uid)
         x, y, _, height = next(rect for part, rect, _style, _label in cells if part == BACKGROUND)
         base_x, base_y = origin or (0, 0)
+        if role and target:
+            wm.blockloom_character_preview_offset = (x - base_x, y + height - base_y)
+            wm.blockloom_character_drag = str(target[1].session_uid)
         self.delta = (x - event.mouse_x - base_x, y + height - event.mouse_y - base_y)
         wm.modal_handler_add(self)
         return {"RUNNING_MODAL"}
@@ -487,6 +522,11 @@ class OXALMCSTUDIO_OT_quick_character_action(Operator):
     bl_idname = "oxal_mc_studio.quick_character_action"
     bl_label = "角色控制"
     action: StringProperty(options={"SKIP_SAVE"})
+    limb_style: IntProperty(default=-1, min=-1, max=2, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return context.scene is not None
 
     def execute(self, context: Any) -> "set[OperatorReturnItems]":
         from ..business.human import human_compat, viewport_pose
@@ -496,14 +536,21 @@ class OXALMCSTUDIO_OT_quick_character_action(Operator):
         from ..ui import workbench_character as controls
         from ..ui.workbench import selected_character
 
-        target = selected_character(context)
+        panel_rig = getattr(context, "blockloom_style_rig", None) if self.action == "limb_style" else None
+        target = viewport_pose.character_of(context.scene, panel_rig) if panel_rig else selected_character(context)
         if not target or not mutation_allowed():
             return {"CANCELLED"}
         root, rig = target
         scene = context.scene
+        area = context.area
+        area_token = str(area.as_pointer()) if area is not None else ""
         name = self.action
         try:
-            if name in {"ik", "rotate", "body", "bones", "wrist"}:
+            if name == "limb_style":
+                value = self.limb_style if self.limb_style >= 0 else (rig.get("blockloom_limb_style", 0) + 1) % 3
+                human.commands.submit(scene.session_uid, {"action": "viewport_pose", "command": "LIMB_STYLE",
+                    "target": viewport_pose.target(root, rig), "area": area_token, "value": value})
+            elif name in {"ik", "rotate", "body", "bones", "wrist"}:
                 if name == "wrist":
                     wrists = tuple(controls.WRISTS)
                     command, value = "WRIST", wrists[(wrists.index(state.wrist(rig)) + 1) % len(wrists)]
@@ -514,7 +561,7 @@ class OXALMCSTUDIO_OT_quick_character_action(Operator):
                 else:
                     command, value = "ROTATE", name == "rotate"
                 human.commands.submit(scene.session_uid, {"action": "viewport_pose", "command": command,
-                    "target": viewport_pose.target(root,rig), "area": str(context.area.as_pointer()), "enabled": value})
+                    "target": viewport_pose.target(root,rig), "area": area_token, "enabled": value})
             elif name in {"bind", "unbind"} and root is not None:
                 from ..business.human.viewport_pose import character_of
 
@@ -549,7 +596,8 @@ class OXALMCSTUDIO_OT_quick_character_action(Operator):
                     query = {"action": "parameters", "instance_id": root[INSTANCE],
                              "values": {name: int(enabled) if name in {"arm_mode", "leg_mode"} else enabled}}
                 human.commands.submit(scene.session_uid, query)
-            context.area.tag_redraw()
+            if area is not None:
+                area.tag_redraw()
         except (KeyError, ValueError, RuntimeError, TypeError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}

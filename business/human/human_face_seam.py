@@ -77,3 +77,36 @@ def install(transaction, rig, objects):
         for slot in range(7):
             faces = [f for f in mesh.polygons if variants.data[f.index].value == slot]
             _fit_variant(transaction, mesh, matrix, slot, faces)
+
+
+def close_middle_large_lid_gap(transaction, rig, head):
+    """Lap the lower edge of the T2 upper lid over its lower lid at full blink."""
+    mesh = head.data
+    keys = mesh.shape_keys
+    if transaction.owner is not None:
+        from ...util.ownership import require_no_external_users, require_owned
+        require_owned(transaction.owner, (head, mesh, keys))
+        require_no_external_users(cast(Any, bpy.context.scene), transaction.owner, (mesh, keys))
+    matrix = rig.matrix_world.inverted() @ head.matrix_world
+    inverse = matrix.to_3x3().inverted()
+    base = keys.reference_key.data
+    variant = mesh.attributes["V3_HeadVariant"].data
+    upper = mesh.attributes["Human247_LidCover_Upper"].data
+    indices = {i for f in mesh.polygons if variant[f.index].value == 2 and upper[f.index].value
+               for i in f.vertices}
+    rest = {i: matrix @ base[i].co for i in indices}
+    for side, sign in (("左", 1), ("右", -1)):
+        lid = [i for i in indices if sign * rest[i].x > 0]
+        width = max(rest[i].x for i in lid) - min(rest[i].x for i in lid)
+        bottom = min(rest[i].z for i in lid)
+        key = keys.key_blocks[f"T2::闭{side}眼"]
+        border = {i: key.data[i].co.copy() for i in lid if rest[i].z < bottom + .01 * width}
+
+        def restore(target=key, saved=border):
+            for i, co in saved.items():
+                target.data[i].co = co
+
+        transaction.on_rollback(restore)
+        delta = inverse @ Vector((0, 0, -.03 * width))
+        for i, co in border.items():
+            key.data[i].co = co + delta

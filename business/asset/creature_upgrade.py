@@ -12,7 +12,7 @@ from ..human.human import BINDING, _constraint_animated
 from ..human.human_compat import LegacyHuman
 from ..human.human_compat_controls import _foot_value, _leg_value
 from . import creatures
-from .creature_parts import ARMOR, option_value
+from .creature_parts import ARM_SWITCH, ARMOR, RIG_FIELDS, option_value
 
 
 def _entry(root):
@@ -28,9 +28,12 @@ def _entry(root):
 
 
 def _style_values(root, rig):
+    if root.get("blockloom_native_creature"):
+        return {}
     if root.get("blockloom_parts_version"):
         fields = ["arm_mode", "leg_mode", "name"]
-        if rig.get("oxal_humanoid_can_fold"):
+        # Native control poses and their Actions are already copied by load().
+        if rig.get("oxal_humanoid_can_fold") and not rig.get(ARM_SWITCH):
             fields.append("player_arms")
         if rig.get("oxal_humanoid_armor_supported"):
             fields.extend("armor_" + slot for slot in sorted(ARMOR))
@@ -79,7 +82,8 @@ def upgrade(scene, root, rig, options):
     selected = tuple(bpy.context.selected_objects)
     layer = cast(ViewLayer, bpy.context.view_layer)
     active = layer.objects.active
-    result = creatures.load(scene, {**options, "creature": name, "position": list(rig.matrix_world.translation)},
+    result = creatures.load(scene, {**options, "creature": name, "position": list(rig.matrix_world.translation),
+                                    "pack_digest": root.get("oxal_mc_studio_pack_digest", "")},
                             source_rig=rig, bake_parent=internal_parent)
     new_root = next(c for c in creatures.instances(scene) if c[INSTANCE] == options["creation_id"])
     new_rig = new_root[creatures.RIG]
@@ -87,6 +91,8 @@ def upgrade(scene, root, rig, options):
         for field, value in values.items():
             creatures._style(scene, new_root, new_rig, field, value)
         for prop, value in rig.items():
+            if prop == RIG_FIELDS["player_arms"] and new_rig.get(ARM_SWITCH):
+                continue
             if (prop.startswith(("oxal_humanoid_", "blockloom_heat")) and isinstance(value, (float, int, bool))
                     and prop in new_rig and isinstance(new_rig[prop], (float, int, bool))):
                 new_rig[prop] = value

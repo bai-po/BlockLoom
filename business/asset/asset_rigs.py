@@ -335,7 +335,7 @@ def build(transaction, scene, collection, root, identifier):
     if root.type != "ARMATURE":
         return
     children = tuple(root.children_recursive)
-    parts = [obj for obj in children if obj.type == "EMPTY" and not obj.get("oxal_mc_studio_native_clock")]
+    parts = [obj for obj in children if obj.type == "EMPTY" and not obj.get("oxal_mc_studio_native_clock") and not obj.get("blockloom_v14_active")]
     positions, names, parents = {}, {}, {}
     for part in parts:
         local = Vector(part.location)
@@ -362,12 +362,20 @@ def build(transaction, scene, collection, root, identifier):
                               for i in range(3)))
     elif "oxal_mc_studio_grip" in root:
         center = Vector(root["oxal_mc_studio_grip"])
+    button = root.get("blockloom_button_mount_controls") == 2
+    if button:
+        center = Vector((0, 0, 0))
     from .asset_states import aliases as state_aliases
     aliases = [(key, spec) for key, spec in ALIASES.items() if key in root] + state_aliases(root)
+    from . import asset_music_dripstone
+
+    spike = identifier in asset_music_dripstone.SPIKES
     slider_names = {}
     with _edit(root, scene) as bones:
         main = bones.new("总控制")
         main.head, main.tail, main.use_deform = center, center + Vector((0, 0, .3)), False
+        if spike:
+            asset_music_dripstone.add_frame_bones(bones, main)
         base = bones.new("根控制")
         base.head, base.tail, base.parent = center, center + Vector((0, .3, 0)), main
         for part in parts:
@@ -399,10 +407,15 @@ def build(transaction, scene, collection, root, identifier):
         bounds = max((p.x for p in all_points), default=.5), max((p.z for p in all_points), default=.5)
         for index, (key, (_, _, _, label)) in enumerate(aliases):
             position = Vector((bounds[0] + .3, center.y, bounds[1] - index * .22))
+            if button:
+                position.x = bounds[0] + .12
+                position.z = (min(p.z for p in all_points) + bounds[1]) / 2
             weapon = identifier.split(":")[-1]
             if weapon in {"bow","crossbow"} and all_points:
                 left,right = min(p.x for p in all_points),max(p.x for p in all_points)
                 position = Vector((left+(.67 if weapon == "bow" else .85)*(right-left)-(.175 if weapon == "bow" else .42),center.y,bounds[1]+.02+index*.22))
+            if key.startswith("portal_eye_") and key in root.get("portal_switch_positions", {}):
+                position = Vector(root["portal_switch_positions"][key])
             rail = bones.new("标尺 · " + label)
             rail.head, rail.tail = position, position + Vector((0, .1, 0))
             rail.parent, rail.use_deform = main, False
@@ -444,6 +457,8 @@ def build(transaction, scene, collection, root, identifier):
                 bone.hide_select = True
             if bone.name in {"绳索显示", "标尺 · 绳索显示"}:
                 pose.custom_shape_rotation_euler.x = math.pi / 2
+    if spike:
+        asset_music_dripstone.configure_frame(transaction, root, exposed, internal)
     remap = {part: (root, names[part]) for part in parts}
     for part in parts:
         pose = root.pose.bones[names[part]]
@@ -529,5 +544,7 @@ def build(transaction, scene, collection, root, identifier):
     if identifier.split(":")[-1] in ITEMS:
         root.pose.bones["总控制"].custom_shape_scale_xyz = (.5, .5, .5)
         root.pose.bones["总控制"].custom_shape_rotation_euler.z = math.pi / 4
+    if button:
+        root.pose.bones["总控制"].custom_shape_scale_xyz = (.65, .65, .65)
     root.data.display_type, root.data.show_names, root.show_in_front = "WIRE", False, True
     root["oxal_mc_studio_rig_driver_contract"] = driver_contract(root)

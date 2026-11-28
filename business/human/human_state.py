@@ -16,6 +16,8 @@ PARAMETERS = {
     "foot_fixed": ("脚腕固定", False, 0, 1),
     "red": ("红温", 0.0, 0.0, 1.0),
     "layer_enabled": ("3D二层", False, 0, 1),
+    "layer_fit": ("贴身距离 (%)", 50.0, 0.0, 100.0),
+    "pixel_thickness": ("像素块厚度 (%)", 50.0, 0.0, 100.0),
     "outer": ("对外厚度", 0.0, 0.0, 1.0),
     "inner": ("对内厚度", 0.062, 0.0, 1.0),
     "random_enabled": ("随机高低凸出", False, 0, 1),
@@ -60,7 +62,7 @@ def parameter_spec(name, root):
     """Version-local bounds keep legacy four-mode instances editable."""
     from .human_source import model_version
 
-    if name == "back_mode" and model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9"}:
+    if name == "back_mode" and model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15"}:
         return ("背饰（0 关闭 / 1 鞘翅 / 2 披风）", 0, 0, 2)
     return PARAMETERS[name]
 

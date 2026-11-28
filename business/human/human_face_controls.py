@@ -7,10 +7,10 @@ import bpy
 from mathutils import Euler, Matrix, Vector
 
 SCHEMA = "bp_face_controls_schema"
-CURRENT_SCHEMA = 12
+CURRENT_SCHEMA = 21
 CREATURE_SCHEMA = 5
 CREATURE_REPAIRABLE_SCHEMAS = (1, 2, 3, 4)
-REPAIRABLE_SCHEMAS = (*CREATURE_REPAIRABLE_SCHEMAS, CREATURE_SCHEMA, 6, 7, 8, 9, 10, 11)
+REPAIRABLE_SCHEMAS = (*CREATURE_REPAIRABLE_SCHEMAS, CREATURE_SCHEMA, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
 TRACK, SWITCH = "眉纹切换·轨道", "眉纹切换"
 ANGLE = radians(30)
 SIDES = ("L", "R")
@@ -98,6 +98,7 @@ def _shape(transaction, obj, name, coordinates, rig, control, channel, expressio
     target.id, target.bone_target = rig, control
     target.transform_space, target.transform_type = "LOCAL_SPACE", channel
     driver.expression = expression
+    return driver
 
 
 def _brows(rig, objects):
@@ -227,6 +228,17 @@ def refine(transaction, rig, objects):
     if human and version < 12:
         from . import human_closed_lids
         human_closed_lids.preserve_shared_skin(transaction, rig, objects)
+    if human and version < 13:
+        from . import human_closed_lids
+        human_closed_lids.limit_skin_to_eye_rows(transaction, rig, objects)
+        head, = [obj for obj in objects if obj.type == "MESH" and "V3_HeadVariant" in obj.data.attributes]
+        human_face_seam.close_middle_large_lid_gap(transaction, rig, head)
+    if human and version < 20:
+        from . import human_brow_expression
+        human_brow_expression.install(transaction, rig, objects)
+    if human and version < 21:
+        from . import human_brow_expression
+        human_brow_expression.optimize_runtime(transaction, rig, objects)
     transaction.on_rollback(lambda: rig.__setitem__(SCHEMA, version))
     rig[SCHEMA] = CURRENT_SCHEMA if human else CREATURE_SCHEMA
 

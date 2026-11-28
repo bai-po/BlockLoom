@@ -9,15 +9,18 @@ from bpy.props import (
     CollectionProperty,
     EnumProperty,
     FloatProperty,
+    FloatVectorProperty,
     IntProperty,
     PointerProperty,
 )
 from bpy.types import PropertyGroup, Scene
 
 from ...core.runtime import ensure_mutation_allowed, mutation_allowed
-from . import sky_inputs
+from . import sky_inputs, sky_legacy_v1
 from .sky_schema import (
     CLOUD_STRUCTURE_KEYS,
+    COLOR_KEYS,
+    LIGHT_COLOR_SOURCES,
     PARAMETERS,
     RANGES,
     SOFT_RANGES,
@@ -37,7 +40,7 @@ VALUE_KEYS = (*PARAMETERS, "preset_slot", "preset_keyframes")
 @dataclass(frozen=True, slots=True)
 class StoredValues:
     present: bool
-    fields: dict[str, bool | int | float | str]
+    fields: dict[str, bool | int | float | str | tuple[float, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +65,9 @@ def _stored_values(values) -> StoredValues:
     for key in VALUE_KEYS:
         if values.is_property_set(key):
             value = getattr(values, key)
-            if not isinstance(value, (bool, int, float, str)):
+            if key in COLOR_KEYS:
+                value = tuple(value)
+            elif not isinstance(value, (bool, int, float, str)):
                 raise TypeError("天空参数存储含非标量值，未改写数据")
             fields[key] = value
     return StoredValues(True, fields)
@@ -107,7 +112,8 @@ def capture_inputs(scene: Scene) -> StoredInputs:
         filled = slot.filled if slot.is_property_set("filled") else None
         saved = slot.values if slot.is_property_set("values") else None
         slots.append(StoredSlot(filled, _stored_values(saved)))
-    native = {key: scene[key] for key in sky_inputs.managed_keys() if key in scene}
+    native = {key: scene[key].to_list() if hasattr(scene[key], "to_list") else scene[key]
+              for key in sky_inputs.managed_keys() if key in scene}
     native_ui = {key: _native_ui(scene, key).as_dict() for key in native}
     return StoredInputs(_stored_values(values), slots_present, tuple(slots), native, native_ui)
 
@@ -177,7 +183,9 @@ for key, (caption, default, _native) in PARAMETERS.items():
     }
     if key in STRUCTURE_KEYS:
         options["options"] = set()  # Explicit structure changes cannot be keyed.
-    if isinstance(default, bool):
+    if key in COLOR_KEYS:
+        prop = FloatVectorProperty(size=3, subtype="COLOR", min=0.0, max=1.0, **options)
+    elif isinstance(default, bool):
         prop = BoolProperty(**options)
     elif isinstance(default, str):
         prop = EnumProperty(items=SPEED_ITEMS, **options)
@@ -217,7 +225,7 @@ def initialize_slots(scene: Scene) -> None:
         slots.add()
 
 
-def materialize_inputs(scene: Scene) -> None:
+def materialize_inputs(scene: Scene, *, inherit_light_colors=False) -> None:
     """Persist RNA defaults only within an explicit import/activation operation."""
     ensure_mutation_allowed()
     initialize_slots(scene)
@@ -227,8 +235,14 @@ def materialize_inputs(scene: Scene) -> None:
         raise ValueError("天空保存值数量异常，未改写绑定")
     groups = (values, *(slot.values for slot in slots))
     prepared = []
-    for group in groups:
-        parameters = validated(snapshot(group))
+    for index, group in enumerate(groups, start=-1):
+        parameters = snapshot(group)
+        if inherit_light_colors:
+            for name, source in LIGHT_COLOR_SOURCES.items():
+                parameters[name] = tuple(sky_inputs.color_upgrade_value(
+                    scene, group, name, None if index == -1 else index, source
+                ))
+        parameters = validated(parameters)
         selected, keyframes = group.preset_slot, group.preset_keyframes
         if not 1 <= selected <= SLOT_COUNT:
             raise ValueError("天空保存值编号无效，未改写绑定")
@@ -268,6 +282,7 @@ def register() -> None:
             registered.append(cls)
         install(VALUES, PointerProperty(type=OXALMCSTUDIO_PG_sky_values))
         install(SLOTS, CollectionProperty(type=OXALMCSTUDIO_PG_sky_slot))
+        sky_legacy_v1.register()
     except Exception:
         for name, prop in reversed(created):
             if Scene.bl_rna.properties.get(name) == prop:
@@ -280,6 +295,7 @@ def register() -> None:
 
 
 def unregister() -> None:
+    sky_legacy_v1.unregister()
     # Keep ID-property payloads in scenes across a development reload.
     for name, prop in reversed(tuple(_registered_properties.items())):
         if Scene.bl_rna.properties.get(name) == prop:

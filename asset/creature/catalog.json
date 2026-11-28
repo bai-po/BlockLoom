@@ -35,5 +35,12 @@
   "白珀生物 · parched": "骷髅",
   "白珀生物 · skeleton": "骷髅",
   "白珀生物 · stray": "骷髅",
-  "白珀生物 · wither_skeleton": "骷髅"
+  "白珀生物 · wither_skeleton": "骷髅",
+  "白珀生物 · iron_golem": "傀儡",
+  "白珀生物 · snow_golem": "傀儡",
+  "白珀生物 · copper_golem": "傀儡",
+  "白珀生物 · warden": "幽匿生物",
+  "白珀生物 · creaking": "嘎枝",
+  "白珀生物 · allay": "精灵",
+  "白珀生物 · vex": "袭击生物"
 }

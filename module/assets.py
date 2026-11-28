@@ -38,9 +38,14 @@ def execute(scene_uid, options):
         if "catalog_query" in options:
             result["catalog_query"] = options["catalog_query"]
             result["selected_identifier"] = options.get("selected_identifier", "")
-    if isinstance(result, dict) and "variants" in result:
-        root = tool.find_root(resolve_scene(scene_uid), options.get("instance", ""))
-        result["shape_schema"] = catalog.shape_schema(root[tool.IDENTIFIER])
+    if isinstance(result, dict) and options.get("action") in {"READ_VARIANT", "IMPORT", "REBUILD", "REPAIR"}:
+        instance = result.get("instance_id") or options.get("instance", "")
+        root = tool.find_root(resolve_scene(scene_uid), instance)
+        identifier = root[tool.IDENTIFIER]
+        if identifier.startswith("minecraft:") or identifier == catalog.OMINOUS_BANNER:
+            if "variants" not in result:
+                result.update(tool.read_variant(root))
+            result["shape_schema"] = catalog.shape_schema(identifier)
     return result
 
 
@@ -66,16 +71,9 @@ class AssetEndpoint(CommandEndpoint):
             if state is None:
                 continue
             if "variants" in result:
-                from ..ui.assets import populate_variants, publish_shapes
-                populate_variants(state,result["variants"],result.get("state",{}))
-                state.shape = result.get("shape",0)
-                publish_shapes(state, result.get("shape_schema", {}), result.get("shape", 0))
-                state.complete_structure = result.get("complete_structure",True)
-                state.variant_instance = result.get("variant_instance","")
-                if "spawn_entity" in result:
-                    state.spawn_entity = result["spawn_entity"]
-                if "potion_key" in result:
-                    state.potion_key = result["potion_key"]
+                from ..ui.assets import publish_variant_editor
+
+                publish_variant_editor(state, result)
             elif "instance_id" in result:
                 state.variant_instance = ""
             if "removed" in result:
@@ -111,6 +109,7 @@ class AssetEndpoint(CommandEndpoint):
                     row.schema_json = json.dumps(item.get("schema", {}))
                     row.defaults_json = json.dumps(item.get("defaults", {}))
                     row.shape_schema_json = json.dumps(item.get("shape_schema", {}))
+                    row.mining_supported = item.get("mining_supported", False)
                 state.index = next((index for index, row in enumerate(state.rows) if row.identifier == selected), 0)
                 state.page = int(result.get("page", 0))
                 state.pages = int(result.get("pages", 1))
@@ -135,13 +134,9 @@ class AssetEndpoint(CommandEndpoint):
                         if key in rows:
                             rows[key].icon_id = 0
             if "variants" in result:
-                from ..ui.assets import populate_variants, publish_shapes
+                from ..ui.assets import publish_variant_editor
 
-                populate_variants(state, result["variants"], result.get("state", {}))
-                state.shape = result.get("shape", 0)
-                publish_shapes(state, result.get("shape_schema", {}), result.get("shape", 0))
-                state.complete_structure = result.get("complete_structure", True)
-                state.variant_instance = result.get("variant_instance","")
+                publish_variant_editor(state, result)
             if "packs" in result:
                 state.packs.clear()
                 for item in result["packs"]:
@@ -157,6 +152,24 @@ endpoint = AssetEndpoint("assets.execute", execute, allowed_modes=("OBJECT","POS
 def submit(scene_uid, options):
     ensure_mutation_allowed()
     return endpoint.submit(scene_uid, options)
+
+
+def particle_icon(identifier):
+    from ..business.asset import asset_catalog as catalog
+
+    if _previews is None:
+        return 0
+    if identifier not in _previews:
+        if identifier.startswith("minecraft:"):
+            path = catalog.preview_path(identifier)
+        else:
+            record = next(e for e in catalog.read(catalog.ROOT / "effect_catalog.json")["entries"]
+                          if e["identifier"] == identifier)
+            path = (catalog.ROOT / record["icon"] if "icon" in record else
+                    catalog.resource("minecraft:" + record["preview"], "textures", ".png"))
+        if path and path.is_file():
+            _previews.load(identifier, str(path), "IMAGE")
+    return _previews[identifier].icon_id if identifier in _previews else 0
 
 
 def creature_icon(name):

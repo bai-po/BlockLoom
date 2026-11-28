@@ -30,14 +30,22 @@ def limits(bone):
                   and not c.mute and c.max_x > c.min_x), None)
     if track is None:
         return None
-    spec = next((s for s in json.loads(rig.get("骨骼控件", "[]")) if s["bone"] == bone.name), None)
+    specs = json.loads(rig.get("骨骼控件", "[]"))
+    states = json.loads(rig.get("oxal_mc_studio_state_controls", "[]"))
+    spec = next((s for s in specs if s["bone"] == bone.name), None)
+    if spec is None and rig.get("oxal_mc_studio_projectile_schema"):
+        # Prior projectile compilers renamed the pose bone after recording its rail.
+        state = next((s for s in states if s.get("bone") == bone.name == s["label"]), {})
+        spec = next((s for s in specs if s["bone"] == "控制 · " + bone.name
+                     and s.get("keys") == [state.get("property")]), None)
     if not spec or spec["max"] <= spec["min"]:
         return None
     keys = spec.get("keys", ())
-    state = next((s for s in json.loads(rig.get("oxal_mc_studio_state_controls", "[]"))
-                  if s["property"] in keys), {})
+    state = next((s for s in states if s["property"] in keys), {})
     discrete = (bool(state.get("values")) and state.get("selector", "floor(v+.5)") == "floor(v+.5)"
-                or "状态 · 床颜色" in keys or any(isinstance(rig.get(key), bool) for key in keys))
+                 or state.get("key") == "oxal_mc_studio_projectile_phase"
+                 or "状态 · 床颜色" in keys or "挖掘阶段" in keys
+                 or any(isinstance(rig.get(key), bool) for key in keys))
     return track.min_x, track.max_x, spec["min"], spec["max"], discrete
 
 

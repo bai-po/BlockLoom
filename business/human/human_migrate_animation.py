@@ -89,7 +89,7 @@ def _check_modifier_references(modifier: Any, visited: set[int]) -> None:
 
 def _allowed_path(curve: Any, target: Any) -> bool:
     data_path = curve.data_path
-    if data_path not in _TRANSFORMS:
+    if data_path not in _TRANSFORMS and data_path != '["blockloom_limb_style"]':
         match = _BONE_PATH.fullmatch(data_path)
         if match is None:
             return False

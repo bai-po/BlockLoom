@@ -20,11 +20,11 @@ from ...util.resources import (
     resolve_view_layer,
 )
 from . import human_migrate_animation as animation
-from .human_source import CURRENT, skin_materials, skin_nodes
+from .human_source import CURRENT, skin_materials, skin_modifier_inputs, skin_nodes
 
 MANIFEST = Path(__file__).resolve().parents[2] / 'asset/human/LEGACY_MIGRATION.json'
 REPLACEMENT = 'oxal_mc_studio_legacy_replacement'
-_BETA_SOURCES = frozenset({'2.4.0', '2.4.2', '2.4.3', '2.4.4', '2.4.5', '2.4.6', '2.4.7', '2.4.8'})
+_BETA_SOURCES = frozenset({'2.4.0', '2.4.2', '2.4.3', '2.4.4', '2.4.5', '2.4.6', '2.4.7', '2.4.8', '2.4.9', '2.4.10', '2.4.11', '2.4.12'})
 
 
 def _manifest():
@@ -290,6 +290,22 @@ def migrate(tool, scene_uid, options):
         copied[OWNER]=new_root[INSTANCE]
         for material in skin_materials(new_root):
             for node in skin_nodes(material):node.image=copied
+        from ...util.geometry_nodes import set_input
+        from .human import parameter_owner
+        from .human_state import key
+
+        for obj in new_root.all_objects:
+            for modifier, identifier in skin_modifier_inputs(obj):
+                set_input(modifier, identifier, copied)
+        if root.get(ASSET_ID) == 'oxal.human':
+            before, after = parameter_owner(root), parameter_owner(new_root)
+            for name in ('layer_enabled', 'layer_fit', 'pixel_thickness', 'inner', 'outer',
+                         'random_enabled', 'random_factor', 'height_ratio', 'seed',
+                         'center_falloff', 'center_range'):
+                prop = key(name)
+                if prop in before and prop in after:
+                    after[prop] = before[prop]
+            after.update_tag()
         from .human_face_brow_mode import set_skin_layout
 
         set_skin_layout(new_root, builtin=image == root.get("oxal_human_default_skin"), fresh=tx.owned)
@@ -298,6 +314,8 @@ def migrate(tool, scene_uid, options):
         new_root['oxal_human_current_skin']=copied
         new_root['oxal_human_skin_pixels']=int(copied.size[0])
         new_root['oxal_human_skin_label']=image.name
+        if "blockloom_limb_style" in source:
+            new_rig["blockloom_limb_style"] = int(source["blockloom_limb_style"])
         counts=animation.copy_animation(tx,source,new_rig,skipped_paths=skipped_paths)
         for obj, constraint in tuple(_held_items(scene, root, source)):
             if constraint.subtarget not in new_rig.pose.bones:

@@ -22,6 +22,7 @@ LIBRARY = (
 )
 COMPONENT = "blockloom_component"
 SOCKET = "blockloom_socket_id"
+ARM_SWITCH = "blockloom_native_arm_switch"
 ARMOR = {"HEAD", "CHEST", "LEGS", "FEET"}
 RIG_FIELDS = {
     "arm_mode": "blockloom_slim",
@@ -59,6 +60,8 @@ def option_value(root, rig, field):
     if field == "leg_mode":
         return "OFFICIAL" if "OFFICIAL" in parts else "NORMAL"
     if field == "player_arms":
+        if rig.get(ARM_SWITCH):
+            return bool(rig[RIG_FIELDS["player_arms"]])
         return "FOLDED" not in parts
     if field == "name":
         return "NAME" in parts
@@ -80,6 +83,8 @@ def _desired(root, rig, parts, field, value):
             target = value
         desired.difference_update(("WIDE", "SLIM", "FOLDED"))
         desired.add(target)
+        if rig.get(ARM_SWITCH):
+            desired.add("FOLDED")
     elif field == "leg_mode":
         if value not in ("NORMAL", "OFFICIAL"):
             raise ValueError("未知生物腿型")
@@ -109,7 +114,10 @@ def _desired(root, rig, parts, field, value):
             desired.discard(token)
     desired.difference_update(("CHEST_FOLDED", "CHEST_PLAYER"))
     if "CHEST" in desired and rig.get("oxal_humanoid_can_fold"):
-        desired.add("CHEST_FOLDED" if "FOLDED" in desired else "CHEST_PLAYER")
+        if rig.get(ARM_SWITCH):
+            desired.update(("CHEST_FOLDED", "CHEST_PLAYER"))
+        else:
+            desired.add("CHEST_FOLDED" if "FOLDED" in desired else "CHEST_PLAYER")
     return desired
 
 
@@ -175,6 +183,10 @@ def name_component(group):
 def _append(transaction, root, key, token):
     group = transaction.append_collection("BL." + key + "." + token)
     use_double_sided_materials(transaction)
+    if digest := root.get("oxal_mc_studio_pack_digest"):
+        from .creature_packs import replace
+
+        replace(group, digest, transaction.track)
     if (
         group.get(COMPONENT) != token
         or not group.objects
@@ -233,9 +245,19 @@ def _append(transaction, root, key, token):
 
 
 def apply_option(scene, root, rig, field: str, value):
+    require_owned(root, (root, rig, rig.data))
+    if field == "player_arms" and (control_name := rig.get(ARM_SWITCH)):
+        if type(value) is not bool:
+            raise ValueError("手臂姿势须为展开或交叉")
+        control = rig.pose.bones.get(control_name)
+        if control is None:
+            raise ValueError("所选生物的手臂姿势控制骨已改名或删除")
+        travel = control.bone["blockloom_arm_switch_travel"]
+        require_property_edit(rig, control.path_from_id("location"))
+        control.location.z = travel if value else 0.0
+        return
     if bpy.context.mode != "OBJECT":
         raise ValueError("请先进入物体模式再替换生物部件")
-    require_owned(root, (root, rig, rig.data))
     current = _components(root)
     desired = _desired(root, rig, current, field, value)
     if desired == set(current):
@@ -244,7 +266,7 @@ def apply_option(scene, root, rig, field: str, value):
     changed = {"oxal_humanoid_armor_" + part: value for part in sorted(ARMOR)} if field == "armor_ALL" else {prop: value}
     if field == "arm_mode":
         changed[prop] = value == "SLIM"
-        if rig.get("oxal_humanoid_can_fold"):
+        if rig.get("oxal_humanoid_can_fold") and not rig.get(ARM_SWITCH):
             changed[RIG_FIELDS["player_arms"]] = True
     elif field == "leg_mode":
         changed[prop] = value == "OFFICIAL"
@@ -252,10 +274,16 @@ def apply_option(scene, root, rig, field: str, value):
         require_property_edit(rig, '["' + name + '"]')
     outgoing = {group for label, group in current.items() if label not in desired}
     retiring = outgoing | _preflight(scene, root, outgoing)
+    if int(rig.get("blockloom_limb_style", 0)) == 2 and (desired - current.keys()):
+        from .segmented_limbs import ensure_creature_sockets
+        ensure_creature_sockets(scene, root, rig)
     with ExitStack() as stack:
         staged = []
         for token in sorted(desired - current.keys()):
-            txn = stack.enter_context(AppendTransaction(LIBRARY))
+            from . import creatures
+
+            library = creatures.LIBRARY if root.get("blockloom_creature_version") in {"0.1.12", "0.1.13", "0.1.14", "0.1.15", "0.1.16", "0.1.17", "0.1.18", "0.1.19", "0.1.20", "0.1.21", "0.1.22", "0.1.23", "0.1.24", "0.1.25", "0.1.26", "0.1.27", "0.1.28", "0.1.29", "0.1.30", "0.1.31", creatures.CREATURE_VERSION} else LIBRARY
+            txn = stack.enter_context(AppendTransaction(library))
             group = _append(txn, root, root["blockloom_creature_key"], token)
             staged.append((txn, group))
         old_parts = {
@@ -280,6 +308,11 @@ def apply_option(scene, root, rig, field: str, value):
         try:
             for txn, group in staged:
                 root.children.link(group)
+                if "blockloom_limb_style" in rig:
+                    from .creature_limb_styles import ensure_creature
+                    ensure_creature(root, rig, tuple(group.objects), txn.track)
+                from .creature_head_squish import bind as bind_head_squish
+                bind_head_squish(root, rig, tuple(group.objects), txn.track)
                 txn.prune_unused()
                 txn.prepare_commit()
                 seal_owned(root, txn.owned, scene=scene)

@@ -36,8 +36,8 @@ def panel(rig):
     return rig.get(_PANEL, "OPEN") if rig else "OPEN"
 
 
-def offset(rig):
-    return rig.get(_OFFSET, (0.0, 0.0)) if rig else (0.0, 0.0)
+def offset(rig, default=(0.0, 0.0)):
+    return rig.get(_OFFSET, default) if rig else default
 
 
 def body_enabled(rig):
@@ -124,10 +124,8 @@ def _display_option(rig, command, enabled):
         del rig[_SOLO_GATE]
 
 
-def character_of(scene, obj):
-    if not obj or obj.type not in {"ARMATURE", "MESH", "FONT", "LATTICE"}:
-        return None
-    for root in (*roots(scene), *creatures.instances(scene)):
+def _character_in(scene, obj, candidates, legacy_by_rig):
+    for root in candidates:
         if root.all_objects.get(obj.name) == obj and owns(root, obj):
             rig = (
                 rig_of(root)
@@ -138,18 +136,36 @@ def character_of(scene, obj):
                 return root, rig
     found = human_compat._rigs(obj)
     if len(found) == 1:
-        legacy = human_compat._identify(scene, found.pop())
+        rig = found.pop()
+        if rig not in legacy_by_rig:
+            legacy_by_rig[rig] = human_compat._identify(scene, rig)
+        legacy = legacy_by_rig[rig]
         if legacy and legacy.editable and (obj == legacy.rig or obj in legacy.members):
             return None, legacy.rig
     return None
 
 
+def _characters(scene, objects):
+    # RNA objects and ownership are only reused within this read. Undo and
+    # selection changes are visible on the next poll, even in a different scene.
+    candidates = None
+    legacy_by_rig = {}
+    for obj in objects:
+        if not obj or obj.type not in {"ARMATURE", "MESH", "FONT", "LATTICE"}:
+            continue
+        if candidates is None:
+            candidates = (*roots(scene), *creatures.instances(scene))
+        character = _character_in(scene, obj, candidates, legacy_by_rig)
+        if character is not None:
+            yield character
+
+
+def character_of(scene, obj):
+    return next(_characters(scene, (obj,)), None)
+
+
 def selected_character(context):
-    characters = {
-        found
-        for obj in context.selected_objects
-        if (found := character_of(context.scene, obj))
-    }
+    characters = set(_characters(context.scene, context.selected_objects))
     return characters.pop() if len(characters) == 1 else None
 
 
@@ -364,6 +380,31 @@ def _apply(scene_uid, options):
 
     command = options["command"]
     rig = _resolve(scene, options["target"])
+    if command == "LIMB_STYLE":
+        from ...util.animation_edit import require_property_edit
+        from ..asset.segmented_limbs import apply_human_style, apply_legacy_style
+        from .human_back import object_mode
+
+        value = options.get("value")
+        if type(value) is not int or value not in (0, 1, 2):
+            raise ValueError("四肢弯折档位无效")
+        require_property_edit(rig, '["blockloom_limb_style"]')
+        found = character_of(scene, rig)
+        if found is None:
+            raise ValueError("找不到所选角色")
+        root, _ = found
+        if root is not None and root.get(ASSET_ID) == creatures.CREATURE_ID:
+            return creatures.edit(scene, {"instance": root[INSTANCE], "action": "CREATURE_STYLE",
+                                          "field": "limb_style", "value": value})
+        if root is not None:
+            if bpy.context.mode == "POSE":
+                with object_mode(root, rig):
+                    apply_human_style(scene, root, rig, value)
+            else:
+                apply_human_style(scene, root, rig, value)
+        else:
+            apply_legacy_style(scene, rig, value)
+        return {"message": "已切换所选角色的四肢弯折", "viewport_pose": True}
     if command == "PANEL":
         value = options.get("value")
         if value not in {"OPEN","COLLAPSED","CLOSED"}:
