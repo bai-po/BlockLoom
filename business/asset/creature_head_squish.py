@@ -6,6 +6,7 @@ import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector
 
+from ...util.bone_visibility import assign_hidden_collection, set_bone_hidden
 from ..human import head_squish
 from ..human.human_parts import _edit_rig
 from ..human.human_state import OWNER, SOURCE_NAME
@@ -363,6 +364,7 @@ def bind(root, rig, objects, track=None):
 def ensure(root, rig, objects, track):
     """Install adapted head squash/stretch on one creature instance."""
     if head_squish._FIELD in root:
+        head_squish._hide_follower(rig)
         bind(root, rig, objects, track)
         cage = root[head_squish._FIELD]
         _bind_face_widgets(rig, cage, track)
@@ -392,8 +394,11 @@ def ensure(root, rig, objects, track):
             bone.use_deform = False
             for col in tuple(bone.collections):
                 col.unassign(bone)
-            for col_name in collections:
-                rig.data.collections[col_name].assign(bone)
+            if name == head_squish.CONTROL:
+                for col_name in collections:
+                    rig.data.collections[col_name].assign(bone)
+            else:
+                assign_hidden_collection(rig, bone)
 
     control = rig.pose.bones[head_squish.CONTROL]
     control.lock_rotation = control.lock_scale = (True, True, True)
@@ -403,7 +408,7 @@ def ensure(root, rig, objects, track):
     control.bone.color.palette = "THEME03"
 
     follower = rig.pose.bones[head_squish._FOLLOW]
-    follower.bone.hide = True
+    set_bone_hidden(follower, True)
     stretch = cast(bpy.types.StretchToConstraint, follower.constraints.new("STRETCH_TO"))
     stretch.target, stretch.subtarget = rig, head_squish.CONTROL
     stretch.rest_length = height

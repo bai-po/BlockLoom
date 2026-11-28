@@ -41,7 +41,9 @@ def _rail(tx, rig):
     tx.on_rollback(remove_helper)
     knob = rig.pose.bones[selector.SWITCH]
     visual = rig.pose.bones[helper]
-    visual.bone.hide = True
+    from ...util.bone_visibility import set_bone_hidden
+
+    set_bone_hidden(visual, True)
     constraint = visual.constraints.new("COPY_LOCATION")
     constraint.target, constraint.subtarget = rig, selector.SWITCH
     constraint.owner_space = constraint.target_space = "LOCAL"

@@ -122,8 +122,12 @@ def switches(transaction, rig, objects):
     previous_shape = frame.custom_shape
     transaction.on_rollback(lambda: setattr(frame, "custom_shape", previous_shape))
     frame.custom_shape = _rail(transaction)
+    from ...util.bone_visibility import set_bone_hidden
+
     _keep(transaction, old.bone, "hide")
-    old.bone.hide = True
+    if hasattr(old, "hide"):
+        _keep(transaction, old, "hide")
+    set_bone_hidden(old, True)
     _place(transaction, frame, ((x0+x1)/2, depth, z), width, size*1.20, rig.pose.bones["面部切换框"].color)
     for sign, name in zip((1,-1), names):
         p = rig.pose.bones[name]

@@ -488,8 +488,10 @@ def _install_variant_face_align(transaction, rig, head):
             face.parent = helper
             face.use_connect = False
 
+    from ...util.bone_visibility import set_bone_hidden
+
     helper_pb = rig.pose.bones[_FACE_AUTO_ALIGN]
-    helper_pb.bone.hide = True
+    set_bone_hidden(helper_pb, True)
     helper_pb.lock_rotation = (True, True, True)
     helper_pb.lock_rotation_w = True
     helper_pb.lock_scale = (True, True, True)

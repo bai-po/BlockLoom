@@ -558,5 +558,7 @@ def template(transaction, root, body_rig, source_rig, mode, mesh):
     constraint.name = "OXAL Body Chest"
     constraint.target, constraint.subtarget = body_rig, "胸口"
     constraint.owner_space = constraint.target_space = "WORLD"
-    chest.bone.hide = True
+    from ...util.bone_visibility import set_bone_hidden
+
+    set_bone_hidden(chest, True)
     return rig

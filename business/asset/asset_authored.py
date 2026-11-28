@@ -287,7 +287,9 @@ def attachments(transaction, scene, collection, root, identifier, material_for, 
     for index in range(1, 6):
         base = root.pose.bones[f"{label} · 自动基点 {index}"]
         root.data.collections["内部机构（隐藏）"].assign(base.bone)
-        base.bone.hide = True
+        from ...util.bone_visibility import set_bone_hidden
+
+        set_bone_hidden(base, True)
     curve = transaction.track(bpy.data.curves.new("鱼线" if fishing else "拴绳", "CURVE"))
     curve.dimensions, curve.resolution_u, curve.render_resolution_u = "3D", 64, 64
     curve.bevel_depth, curve.bevel_resolution = (.003 if fishing else 0), 1

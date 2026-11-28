@@ -237,14 +237,20 @@ def validate_retirement(root):
 
 def finalize_visibility(root, rig):
     """Authored functional controls remain visible without any mode driver."""
+    from ...util.bone_visibility import set_bone_hidden
     from . import human_back as back
     from .human_parts import _name
 
     controls = {"鞘翅开合·轨道", "鞘翅展开", "披风·根", "披风·单段", "披风·单段中点", "披风·单段目标"}
     for name in back.all_bones(root):
-        bone = rig.data.bones.get(name)
-        if bone is not None:
-            bone.hide = name not in controls
+        hidden = name not in controls
+        pose_bone = rig.pose.bones.get(name) if rig.pose else None
+        if pose_bone is not None:
+            set_bone_hidden(pose_bone, hidden)
+        else:
+            bone = rig.data.bones.get(name)
+            if bone is not None:
+                bone.hide = hidden
 
     for obj in members(root):
         if obj == rig:

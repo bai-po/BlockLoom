@@ -6,6 +6,11 @@ from typing import cast
 import bpy
 from mathutils import Matrix, Vector
 
+from ...util.bone_visibility import (
+    HIDDEN_COLLECTION,
+    assign_hidden_collection,
+    set_bone_hidden,
+)
 from ...util.ownership import require_owned
 from ...util.resources import INSTANCE
 from .human import _matches
@@ -311,7 +316,43 @@ def _fit_cage(root, rig, cage, track, on_rollback, *, upgrade=False):
         on_rollback(lambda: cage.__delitem__(_REVISION))
 
 
+def _hide_follower(rig, on_rollback=None):
+    follower = rig.pose.bones.get(_FOLLOW)
+    if follower is None:
+        return
+    bone = follower.bone
+    old_bone_hide = bone.hide
+    old_pose_hide = getattr(follower, "hide", None)
+    old_colls = [c.name for c in bone.collections]
+    had_hidden_coll = rig.data.collections.get(HIDDEN_COLLECTION) is not None
+    needs_coll = old_colls != [HIDDEN_COLLECTION] or any(c.is_visible for c in bone.collections)
+    needs_hide = not old_bone_hide or (old_pose_hide is not None and not old_pose_hide)
+    if not needs_coll and not needs_hide:
+        return
+    if on_rollback:
+        def undo():
+            bone.hide = old_bone_hide
+            if old_pose_hide is not None and hasattr(follower, "hide"):
+                follower.hide = old_pose_hide
+            if needs_coll:
+                for c in tuple(bone.collections):
+                    c.unassign(bone)
+                for cname in old_colls:
+                    if cname in rig.data.collections:
+                        rig.data.collections[cname].assign(bone)
+                if not had_hidden_coll and HIDDEN_COLLECTION in rig.data.collections:
+                    hc = rig.data.collections[HIDDEN_COLLECTION]
+                    if not hc.bones and not hc.children:
+                        rig.data.collections.remove(hc)
+
+        on_rollback(undo)
+    if needs_coll:
+        assign_hidden_collection(rig, bone)
+    set_bone_hidden(follower, True)
+
+
 def _finish(root, rig, cage, track, on_rollback, excluded):
+    _hide_follower(rig, on_rollback)
     _refresh_lateral_drivers(root, rig, cage, on_rollback)
     previous = cage.get(_REVISION)
     if previous in (2, 3, 4, 5, 6, 7, 8, 9, 10):
@@ -361,8 +402,11 @@ def ensure(root, rig, track, on_rollback=None, *, excluded=()):
             bone.use_deform = False
             for collection in tuple(bone.collections):
                 collection.unassign(bone)
-            for collection_name in collections:
-                rig.data.collections[collection_name].assign(bone)
+            if name == CONTROL:
+                for collection_name in collections:
+                    rig.data.collections[collection_name].assign(bone)
+            else:
+                assign_hidden_collection(rig, bone)
 
     control = rig.pose.bones[CONTROL]
     control.lock_rotation = control.lock_scale = (True, True, True)
@@ -371,7 +415,7 @@ def ensure(root, rig, track, on_rollback=None, *, excluded=()):
     control.use_custom_shape_bone_size = False
     control.bone.color.palette = "THEME03"
     follower = rig.pose.bones[_FOLLOW]
-    follower.bone.hide = True
+    set_bone_hidden(follower, True)
     stretch = follower.constraints.new("STRETCH_TO")
     stretch.target, stretch.subtarget = rig, CONTROL
     stretch.rest_length = height
