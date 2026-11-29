@@ -46,7 +46,8 @@ Bus 不设置传输/执行 gate、被动回调隔离或主机生成器禁令；�
 
 - 插件源码的 GitHub 仓库及目标分支见[项目 Skill](.agents/skills/oxal-project/SKILL.md#github-仓库)。后续提交和推送前核对目标地址。
 - 提交说明默认优先使用英文；标题直接描述具体问题及修复结果，避免只写泛泛的更新、优化或版本号。正文按需用英文补充原因和实际验证结果；用户另有要求时按其要求。
-- 所有 AI 在本项目工作时遵循 `.agents/skills/oxal-project/SKILL.md`（`$oxal-project`）。
+- T3 Code 中的 GPT、Gemini 及其他代理，每次开始或恢复本项目任务时，都先从当前工作副本读取 [项目 Skill](.agents/skills/oxal-project/SKILL.md)（`$oxal-project`），再排查、改动或派工。模型切换、接手其他会话、新任务和子代理也适用；专题 Skills 按任务读取。
+- 获授权拆分、派工或复核多个子任务时，先读取 [BlockLoom 子代理分工](.agents/skills/blockloom-subagent-routing/SKILL.md)。
 - 除非用户明确要求，不创建阶段报告、迁移总结、验收/性能报告或交接 Markdown。结果与验证直接在对话说明，不换个目录继续存报告。
 - 可复用规范维护在 `.agents/skills/`；临时脚本、日志、截图和测试输出放入已忽略的 `.dev/`。不重复创建规范副本或跳转文档。
 
@@ -68,6 +69,7 @@ Bus 不设置传输/执行 gate、被动回调隔离或主机生成器禁令；�
 - 开发、解释或审查 Bus/Topic/消息回调/生命周期/Blender Undo 接线时，使用 `.agents/skills/oxal-bus/SKILL.md`（`$oxal-bus`）。这是 Bus 规范的唯一维护入口；其它规范引用它，不重复定义。
 
 - 新增、修改或审查资源导入时使用 `.agents/skills/oxal-resource-import/SKILL.md`（`$oxal-resource-import`）。这是资源规范的唯一维护入口；详细规则在其 `references/standard.md`，工具骨架在其 `assets/tool.py.example`。Bus 相关约定由它引用 `$oxal-bus`，不重复维护。
+- 设计、修改或验收人模及生物控制器排版时，使用 [BlockLoom 控制器排版](.agents/skills/blockloom-controller-layout/SKILL.md)。
 - 当前按 Beta 顺序重构：天空、人模、资产库的全部面板功能及资产独立动画/特效。物品栏只保留独立第一/第三人称导入及原生骨骼控制，暂停完整 HUD、战斗和模拟联动；生物资产使用统一版本工程，界面注明测试阶段。
 - 业务执行者按现有接口接入并验证实际渲染行为，不得以安全防护为由重写核心。核心维护授权与边界按首节规则；旧插件的业务代码仍只作为功能和不可变资源参考。
 - 四个模块的 UI 迁移参考旧仓库分支 `codex/oxal-source-20261029`，提交 `74ab71a`，版本 `1.0.196-local.31`。不要使用 main 分支的 1.0.176 作为新版 UI 参考。
@@ -94,7 +96,7 @@ Bus 不设置传输/执行 gate、被动回调隔离或主机生成器禁令；�
 # 本地开发与已授权范围
 
 - 当前源码及规范维护目录为 `D:\codex\OXAL\TEST`；热加载前核对实际模块路径。
-- 产品名 BlockLoom（沿用 OXAL 图标），沿 Beta 序列递增修订号；当前交付 `BlockLoom_V0.1.44-Beta_A78.zip`。清单、`bl_info`、侧栏显示、项目版本和包名保持一致；支持 Blender 4.5、5.0、5.1、5.2、5.3。
+- 产品名 BlockLoom（沿用 OXAL 图标），沿 Beta 序列递增修订号；当前交付 `BlockLoom_V0.1.44-Beta_A96.zip`。清单、`bl_info`、侧栏显示、项目版本和包名保持一致；支持 Blender 4.5、5.0、5.1、5.2、5.3。
 - 用户要求“插件”页条目右上角使用原生卸载按钮；交付采用带 bl_info 的用户插件安装包，保留现代模块/Bus/资源架构，不添加自定义卸载菜单或改写 Blender 面板。开发源保留扩展清单，交付用户插件 ZIP 不含扩展清单，避免安装器将其路由为扩展。
 - 已授权重构资产库全部功能和特殊物品，保留原模型、骨骼命名/层级/控制形式及原有动画特效，不复制旧业务代码。
 - 人模切换粗细胳膊实际替换对象；关闭鞘翅删除专属对象和骨骼，启用时恢复。

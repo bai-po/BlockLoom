@@ -332,6 +332,8 @@ def _table(transaction,root,collection,entries,rows,previous=None):
     shape=nodes.new('ShaderNodeVectorMath');shape.operation='MULTIPLY';links.new(scaled.outputs[0],shape.inputs[0]);links.new(attribute('scale',True),shape.inputs[1])
     camera=nodes.new('GeometryNodeObjectInfo');camera.transform_space='ORIGINAL';active=nodes.new('GeometryNodeInputActiveCamera');links.new(active.outputs[0],camera.inputs['Object'])
     rotate=nodes.new('ShaderNodeVectorRotate');rotate.rotation_type='EULER_XYZ';links.new(shape.outputs[0],rotate.inputs['Vector']);links.new(camera.outputs['Rotation'],rotate.inputs['Rotation'])
+    from .asset_camera_facing import rotation
+    rotation(group, camera.outputs["Rotation"], root)
     world=nodes.new('ShaderNodeVectorMath');world.operation='ADD';links.new(rotate.outputs[0],world.inputs[0]);links.new(attribute('location',True),world.inputs[1])
     owner=nodes.new('GeometryNodeObjectInfo');owner.transform_space='ORIGINAL';owner.inputs['Object'].default_value=root
     inverse=nodes.new('FunctionNodeInvertMatrix');links.new(owner.outputs['Transform'],inverse.inputs['Matrix'])
@@ -348,9 +350,12 @@ def bake(scene,root,options):
     entries=sources(root);old=_old_cache(root,scene)
     start=int(options.get('frame_start',scene.frame_start));end=int(options.get('frame_end',scene.frame_end))
     if end<start or end-start>5000:raise ValueError('请选择不超过5000帧的有效烘焙范围')
+    from .asset_collections import is_library_group
     collections=tuple(root.users_collection)
     if len(collections)!=1:raise ValueError('箭资产合集归属不唯一')
-    collection=collections[0];require_owned(root,(collection,))
+    collection=collections[0]
+    if not is_library_group(scene, collection):
+        require_owned(root,(collection,))
     original_frame,subframe=scene.frame_current,scene.frame_subframe
     # Preserve actual ID references in existing root metadata.
     from .asset_rebuild import _value

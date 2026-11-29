@@ -130,7 +130,7 @@ def _spark(tx, collection, root, material_for, item):
             # Keep the native emitter evaluated throughout playback. Hiding
             # its object outside launch dropped the particle-cache history.
             _alpha_gate(tree, shader, root, item)
-    asset_projectile_effects.billboard(tx, sprite, plane_rotation=0)
+    asset_projectile_effects.billboard(tx, sprite, root=root, plane_rotation=0)
     return sprite
 
 

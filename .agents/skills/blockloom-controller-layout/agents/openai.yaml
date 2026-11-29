@@ -1,0 +1,4 @@
+interface:
+  display_name: "BlockLoom 控制器排版"
+  short_description: "设计、比较和核查 BlockLoom 在 Blender 中的骨骼控件布局"
+  default_prompt: "用 $blockloom-controller-layout 设计几种滑轨与二维角框的排法，并提供 Blender 实拍对照。"

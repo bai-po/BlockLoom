@@ -40,12 +40,17 @@ def _require_no_external_users(scene, root, proven, attached):
 
 def plan(scene,root):
     from . import assets
+    from .asset_collections import is_library_group
+
     assets._require_members(root)
     proven = set(owned_ids(root))
     objects = {root,*(item for item in proven if isinstance(item,bpy.types.Object))}
     collections = {item for item in proven if isinstance(item,bpy.types.Collection)}
     require_owned(root,(*objects,*collections))
-    if any(any(collection not in collections for collection in obj.users_collection) for obj in objects):
+    if any(
+        any(collection not in collections and not is_library_group(scene, collection) for collection in obj.users_collection)
+        for obj in objects
+    ):
         raise ValueError("资产对象被用户合集共享，未移除")
     for collection in collections:
         if any(obj not in objects for obj in collection.objects) or any(child not in collections for child in collection.children):

@@ -37,8 +37,8 @@ ROOT = Path(__file__).resolve().parents[2] / "asset" / "creature"
 LIBRARY = ROOT / "creatures_0_1_31.blend"
 CREATURE_ID = "blockloom.creature"
 CREATURE_SOURCE_VERSION = "0.1.31"
-CREATURE_VERSION = "0.1.32"
-CREATURE_REVISION = 6
+CREATURE_VERSION = "0.1.36"
+CREATURE_REVISION = 16
 RIG = "blockloom_creature_rig"
 
 
@@ -183,7 +183,6 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
                 obj.location += offset
         copied = {}
         if source_rig is not None:
-            from ..human.human_migrate_animation import copy_animation
             from .limb_styles import STYLE
             if STYLE in source_rig:
                 rig[STYLE] = int(source_rig[STYLE])
@@ -196,9 +195,6 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
                 rig.parent_bone = source_rig.parent_bone
                 rig.matrix_parent_inverse = source_rig.matrix_parent_inverse.copy()
                 rig.matrix_basis = source_rig.matrix_basis.copy()
-            skipped_paths = set()
-            copied = {**copy_animation(txn, source_rig, rig, skipped_paths=skipped_paths),
-                      "skipped_paths": sorted(skipped_paths)}
         from .asset_collections import library_parent, subgroup
         library = library_parent(scene, links.callback)
         group = subgroup(library, "生物", "COLOR_05", links.callback)
@@ -206,8 +202,29 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         if kind is None or kind not in GROUPS:
             raise ValueError("未知生物资源分组：" + name)
         color = GROUPS[kind]
-        parent = subgroup(group, kind, color, links.callback)
-        from .creature_parts import name_component
+        parent = group
+        from .creature_parts import ARM_SWITCH, _append, _components, name_component
+        arm_txn = None
+        if (
+            rig.get("oxal_humanoid_can_fold")
+            and not rig.get(ARM_SWITCH)
+            and isinstance(rig.data, bpy.types.Armature)
+            and "外观 · hand" in rig.data.bones
+        ):
+            parts = _components(root)
+            if "WIDE" not in parts and "SLIM" not in parts:
+                arm_txn = links.enter_context(AppendTransaction(LIBRARY))
+                wide_group = _append(
+                    arm_txn,
+                    root,
+                    root["blockloom_creature_key"],
+                    "WIDE",
+                    verify_owner=False,
+                )
+                root.children.link(wide_group)
+                arm_txn.prune_unused()
+                arm_txn.prepare_commit()
+                txn.owned.update(arm_txn.owned)
         for child in root.children:
             name_component(child)
         root.name = display_name(name)
@@ -219,8 +236,15 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         from .creature_head_squish import ensure as ensure_head_squish
         from .creature_limb_styles import ensure_creature
         ensure_creature(root, rig, tuple(root.all_objects), txn.track)
-        ensure_head_squish(root, rig, tuple(root.all_objects), txn.track)
-        ensure_creature_controls(root, rig, tuple(root.all_objects), txn.track)
+        ensure_head_squish(root, rig, tuple(root.all_objects), txn.track, species=name.rsplit(" · ", 1)[-1])
+        ensure_creature_controls(root, rig, tuple(root.all_objects), txn.track, species=name.rsplit(" · ", 1)[-1])
+        if source_rig is not None:
+            from ..human.human_migrate_animation import copy_animation
+
+            skipped_paths = set()
+            copied = {**copy_animation(txn, source_rig, rig, skipped_paths=skipped_paths),
+                      "skipped_paths": sorted(skipped_paths)}
+            layer.update()
         if not any(obj.type == "MESH" and not obj.hide_render and obj.visible_get(view_layer=layer)
                    for obj in root.all_objects):
             raise ValueError("生物身体网格在当前视图层不可见，已撤回导入")
@@ -237,6 +261,8 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
                     raise ValueError("生物骨架在当前视图层无法选中，已撤回导入")
             seal_owned(root, txn.owned, scene=scene)
             txn.commit()
+            if arm_txn is not None:
+                arm_txn.finish_commit()
             links.pop_all()
         except Exception:
             if select:
@@ -257,6 +283,11 @@ def _style(scene, root, rig, field, value):
     from .asset_geometry import Creation
     from .creature_parts import apply_option
 
+    if field == "restore_robe_controls":
+        from .creature_controls import restore_robe_controls
+
+        restore_robe_controls(rig)
+        return
     if field == "limb_style":
         from ..human.human_back import object_mode
         from .limb_styles import STYLE

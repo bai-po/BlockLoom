@@ -448,7 +448,9 @@ def _graph(tx,root,obj,material_for,flame):
         raise ValueError('当前运行时缺少原生矩阵几何变换能力')
     g.wire(uv.outputs['Geometry'],billboard.inputs['Geometry']);g.wire(rotate.outputs[0],billboard.inputs['Transform'])
     fallback=g.node('GeometryNodeTransform');fallback.inputs['Rotation'].default_value=(math.pi/2,0,0);g.wire(uv.outputs['Geometry'],fallback.inputs['Geometry'])
+    from .asset_camera_facing import torch_switch
     switch=g.node('GeometryNodeSwitch');switch.input_type='GEOMETRY';g.wire(has_camera,switch.inputs['Switch']);g.wire(fallback.outputs[0],switch.inputs['False']);g.wire(billboard.outputs[0],switch.inputs['True'])
+    torch_switch(group, switch, root)
     joined=g.node('GeometryNodeJoinGeometry')
     for smoke,kind in ((True,'smoke'),(False,flame)):
         material=_material(tx,material_for,kind);set_material=g.node('GeometryNodeSetMaterial');g.wire(switch.outputs[0],set_material.inputs['Geometry']);set_material.inputs['Material'].default_value=material

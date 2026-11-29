@@ -9,6 +9,9 @@ from mathutils import Matrix, Vector
 from ..asset.asset_geometry import initialize_driver
 from .inventory import _driver
 
+HELD_FIT = "oxal_mc_studio_slot_held_fit"
+TRIDENT_HELD_FIT = 2
+
 
 def local_points(pivot):
     """Immutable source geometry in its display pivot's local coordinates."""
@@ -21,14 +24,30 @@ def local_points(pivot):
             for vertex in obj.data.vertices]
 
 
-def held_matrix(source_root, pivot, original, target):
+def held_matrix(source_root, pivot, original, target, *, fit=TRIDENT_HELD_FIT):
     """Adapt retained two-unit wrists to the original resting arm/display."""
     basis = Matrix.Rotation(-math.pi/2,4,"X")
     side = -1 if target.handedness == "LEFT" else 1
     offset = Matrix.Translation(Vector((side*.07,-.44,-.04))*target.hand_unit)
     renderer = Matrix.Identity(4)
     identifier = source_root.get("oxal_mc_studio_library_identifier", "").split(":")[-1]
+    if identifier == "trident" and fit == 1:
+        # Recognize A95's fitted pose when repairing an existing slot.
+        points = local_points(pivot)
+        if not points:
+            raise ValueError("手持三叉戟缺少模型几何")
+        low = Vector(tuple(min(point[i] for point in points) for i in range(3)))
+        high = Vector(tuple(max(point[i] for point in points) for i in range(3)))
+        size = max(high[i] - low[i] for i in range(3))
+        if size <= 1e-8:
+            raise ValueError("手持三叉戟的模型尺寸无效")
+        offset.translation += target.hand_unit * Vector((side * 1.13 / 8, 3.2 / 8, 1.13 / 8))
+        rotation = Matrix.Rotation(-math.pi / 2, 4, "Y") @ Matrix.Rotation(math.radians(25 - 45), 4, "Z")
+        return (offset @ rotation @ basis @ Matrix.Scale(1.36 * target.hand_unit / size, 4)
+                @ Matrix.Translation(-(low + high) / 2))
     if identifier in {"shield","trident"}:
+        # Java's display transform ends with this corner offset. The held
+        # trident mesh already incorporates the special renderer's axis flip.
         center = Vector((-.5,-.5,-.5))
         if identifier == "shield":
             # local.31 defines the shield's fitted center at -1.5/16 depth.
@@ -106,8 +125,31 @@ def radial_depth(transaction, source_root, pivot, target):
     hud = nodes.new("ShaderNodeValue")
     curve = _driver(hud.outputs[0],"default_value","depth+.002",[("depth",target.rig.data,'["HUD有效深度"]')])
     initialize_driver(curve)
-    positive = math_node("GREATER_THAN",statistic.outputs["Min"],.00001)
-    safe_depth = math_node("MAXIMUM",statistic.outputs["Min"],.00001)
+    nearest = statistic.outputs["Min"]
+    if pivot.get(HELD_FIT) == TRIDENT_HELD_FIT:
+        # The resting shaft runs out below the image. Use a lower bound on
+        # depth inside the bottom frustum plane so the off-screen tail cannot
+        # balloon the whole model. Both bounds use the same eight corners.
+        normalized_y = nodes.new("ShaderNodeValue")
+        bottom = nodes.new("ShaderNodeValue")
+        state = target.rig.data
+        height = ("h",state,'["投影高度"]')
+        scale = _driver(normalized_y.outputs[0],"default_value",".5*d/max(h,.00001)",[
+            ("d",state,'["HUD有效深度"]'),height])
+        inset = _driver(bottom.outputs[0],"default_value",".75-.5*abs(shift)*max(w/max(h,.00001),1)",[
+            ("shift",target.root["独立物品栏相机"].data,"shift_y"),
+            ("w",state,'["投影宽度"]'),height])
+        initialize_driver(scale)
+        initialize_driver(inset)
+        visible_bound = math_node("SUBTRACT",math_node("MULTIPLY",depth.outputs[0],bottom.outputs[0]),
+                                  math_node("MULTIPLY",separate.outputs["Y"],normalized_y.outputs[0]))
+        visible_statistic = nodes.new("GeometryNodeAttributeStatistic")
+        visible_statistic.domain = "POINT"
+        links.new(carrier.outputs["Geometry"],visible_statistic.inputs["Geometry"])
+        links.new(visible_bound,visible_statistic.inputs["Attribute"])
+        nearest = math_node("MAXIMUM",nearest,visible_statistic.outputs["Min"])
+    positive = math_node("GREATER_THAN",nearest,.00001)
+    safe_depth = math_node("MAXIMUM",nearest,.00001)
     factor = math_node("MAXIMUM",math_node("DIVIDE",hud.outputs[0],safe_depth),1)
     factor = math_node("ADD",math_node("MULTIPLY",factor,positive),math_node("SUBTRACT",1,positive))
     scaled = nodes.new("ShaderNodeVectorMath")

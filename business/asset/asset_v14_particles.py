@@ -180,7 +180,7 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
         if isinstance(sprite.data, bpy.types.Mesh) and sprite.data.polygons:
             normal = next((face.normal.copy() for face in sprite.data.polygons if face.area > 0), Vector((0,0,1)))
             rotation = normal.rotation_difference(Vector((0,0,1))).to_euler()
-            billboard(transaction, sprite, plane_rotation=(rotation.x,rotation.y,rotation.z))
+            billboard(transaction, sprite, root=root, plane_rotation=(rotation.x,rotation.y,rotation.z))
     for obj in active:
         collection.objects.link(obj)
         if obj.parent not in active:

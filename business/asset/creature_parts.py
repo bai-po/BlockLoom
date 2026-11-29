@@ -180,7 +180,7 @@ def name_component(group):
         group.name = label
 
 
-def _append(transaction, root, key, token):
+def _append(transaction, root, key, token, *, verify_owner=True):
     group = transaction.append_collection("BL." + key + "." + token)
     use_double_sided_materials(transaction)
     if digest := root.get("oxal_mc_studio_pack_digest"):
@@ -235,7 +235,8 @@ def _append(transaction, root, key, token):
             target = sockets.get(obj[SOCKET])
             if target is None or target.type != obj.type:
                 raise ValueError("生物实例缺少骨架或变形晶格")
-            require_owned(root, (target,))
+            if verify_owner:
+                require_owned(root, (target,))
             obj.user_remap(target)
     # Custom bone shapes belong to the discarded template rig. Their existing instance counterparts
     # stay intact; only this append's proven native IDs can be retired.
@@ -253,8 +254,9 @@ def apply_option(scene, root, rig, field: str, value):
         if control is None:
             raise ValueError("所选生物的手臂姿势控制骨已改名或删除")
         travel = control.bone["blockloom_arm_switch_travel"]
+        axis = int(control.bone.get("oxal_selector_axis", 2))
         require_property_edit(rig, control.path_from_id("location"))
-        control.location.z = travel if value else 0.0
+        control.location[axis] = travel if value else 0.0
         return
     if bpy.context.mode != "OBJECT":
         raise ValueError("请先进入物体模式再替换生物部件")
@@ -313,6 +315,9 @@ def apply_option(scene, root, rig, field: str, value):
                     ensure_creature(root, rig, tuple(group.objects), txn.track)
                 from .creature_head_squish import bind as bind_head_squish
                 bind_head_squish(root, rig, tuple(group.objects), txn.track)
+                if rig.get(ARM_SWITCH):
+                    from .creature_controls import wire_arm_part_drivers
+                    wire_arm_part_drivers(root, rig)
                 txn.prune_unused()
                 txn.prepare_commit()
                 seal_owned(root, txn.owned, scene=scene)

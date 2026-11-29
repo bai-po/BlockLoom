@@ -140,6 +140,12 @@ class OXALMCSTUDIO_GT_workbench_card(Gizmo):
                 if style == "card":
                     _surface(x, y, w, h, 12 * scale, scale, PAPER, EDGE, 0.56)
                     continue
+                if style == "hint":
+                    size = 10.5 * scale
+                    blf.size(0, max(8, round(size)))
+                    text_w = blf.dimensions(0, label)[0]
+                    _text(max(x, x + w - text_w), y + 3 * scale, label, size, w, (*MUTED[:3], 0.85))
+                    continue
                 if style in {"title", "section"}:
                     color = INK if style == "title" else MUTED
                     if style == "title":
@@ -173,7 +179,7 @@ def arrange(context, *, page, collapsed, sections, follow=None, title=None, orig
             right = min(right, other.x - region.x)
         elif other.type == "TOOLS" and other.x + other.width > region.x:
             left = max(left, other.x + other.width - region.x)
-    height = 46 if collapsed else 96 + sum(28 + len(rows) * 34 for _, rows in sections)
+    height = 46 if collapsed else 112 + sum(28 + len(rows) * 34 for _, rows in sections)
     ui_scale = context.preferences.system.ui_scale
     # Blender draws view navigation gizmos and tool headers above custom gizmos.
     if context.space_data.show_gizmo_navigate:
@@ -234,6 +240,7 @@ def arrange(context, *, page, collapsed, sections, follow=None, title=None, orig
                 cell(part, 14 + index * (item_width + 6), down, item_width, 29, "active" if part == (ROTATE if rotate else IK) else "action", caption)
             down += 34
         down += 2
+    cell(-1, 14, down + 2, width - 28, 16, "hint", "Shift+Q 开关 · Esc 收起")
     return scale, cells
 
 

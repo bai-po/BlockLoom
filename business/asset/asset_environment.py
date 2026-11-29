@@ -417,6 +417,8 @@ def _particles(tx, scene, col, root, short, options, material_for):
                 constraint = cast(Any, obj.constraints.new("TRACK_TO"))
                 constraint.target = scene.camera
                 constraint.track_axis, constraint.up_axis = "TRACK_NEGATIVE_Y", "UP_Z"
+                from .asset_camera_facing import bind
+                bind(obj, constraint.path_from_id("influence"), root)
 
     if short in {"sculk_sensor", "calibrated_sculk_sensor"}:
         _sensor_dust(tx, col, root, short, clock, material_for)
@@ -446,7 +448,7 @@ def _sensor_dust(tx, col, root, short, clock, material_for):
                                    root,[("enabled","particles_enabled"),("p",phase)],axis)
             _var(curve,"age",obj,'["age"]')
             _var(curve,"window",clock,'["'+asset_playback.ACTIVE+'"]')
-        billboard(tx,obj,plane_rotation=0.)
+        billboard(tx,obj,root=root,plane_rotation=0.)
         for slot in obj.material_slots:
             mat = slot.material
             assert mat is not None and mat.node_tree is not None

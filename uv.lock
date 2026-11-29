@@ -137,7 +137,7 @@ wheels = [
 
 [[package]]
 name = "oxal-mc-studio"
-version = "0.1.44b78"
+version = "0.1.44b96"
 source = { virtual = "." }
 
 [package.dev-dependencies]

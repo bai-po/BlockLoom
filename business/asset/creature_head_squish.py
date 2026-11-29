@@ -1,5 +1,6 @@
 """Adapted head squash/stretch cage with lattice-aligned pre-cuts for all 44 creatures."""
 
+from math import pi
 from typing import cast
 
 import bmesh
@@ -123,6 +124,11 @@ def _precut_head_mesh(obj, rig, cage, head_height, track):
     """Cut head mesh cleanly along the 11 lattice W planes (zero SUBSURF UV artifacts)."""
     mesh = obj.data
     if mesh.get(_PRECUT_MARK) == _PRECUT_VERSION:
+        return
+    # The native split-eye eyelids share rest and blink topology. Bisecting
+    # their thin open Basis can stretch the affected shape-key faces across
+    # the eye aperture. Leave their authored vertices and keys intact.
+    if obj.name.startswith(("眼睑 · ", "下眼睑 · ")) and mesh.shape_keys:
         return
     # Never mutate a mesh datablock shared by multiple objects.
     if mesh.users > 1:
@@ -301,6 +307,45 @@ def _bind_mesh(obj, root, rig, cage, head_height, track):
     _add_active_driver(obj, rig, mod.name, "show_render")
 
 
+def _straighten_witch_nose(rig, objects, track):
+    nose = rig.data.bones.get("鼻子")
+    if nose is None:
+        return
+    pivot = nose.head_local
+    centered = pivot.copy()
+    centered.x = rig.data.bones["头"].head_local.x
+    # The bundled witch mesh has a 2.5-degree roll baked into the nose.
+    # Rotate its geometry and mole together before fitting the head cage.
+    correction = Matrix.Translation(centered) @ Matrix.Rotation(-pi / 72, 4, "Y") @ Matrix.Translation(-pivot)
+    for obj in objects:
+        if obj.type != "MESH" or obj.get("oxal_humanoid_part") not in {"base/nose", "base/mole"}:
+            continue
+        mesh = cast(bpy.types.Mesh, obj.data)
+        if mesh.users > 1:
+            mesh = mesh.copy()
+            track(mesh)
+            obj.data = mesh
+        to_rig = _to_rig_matrix(obj, rig)
+        mesh.transform(to_rig.inverted_safe() @ correction @ to_rig, shape_keys=True)
+        mesh.update()
+
+
+def _restore_piglin_eyelid_widgets(rig):
+    # The adult piglin template has malformed display transforms on both
+    # upper lids. Its adult brute shares the same eyelid bone basis and
+    # provides the intact widget poses. Repair before lattice binding.
+    for side, x, width in (("L", -.0876128, .70), ("R", .0876127, .65)):
+        bone = rig.pose.bones.get(f"{side}.眼皮")
+        if bone is None or bone.custom_shape is None:
+            continue
+        if max(abs(v) for v in bone.custom_shape_translation) < 10 and min(
+                abs(v) for v in bone.custom_shape_scale_xyz) > 1e-6:
+            continue
+        bone.custom_shape_translation = (x, -.01960285, .30881077)
+        bone.custom_shape_rotation_euler = (0, pi / 2, pi / 2)
+        bone.custom_shape_scale_xyz = (.1, width, 1.0)
+
+
 def _bind_face_widgets(rig, cage, track):
     face = rig.pose.bones.get("面部控制器位置")
     if face is None:
@@ -361,7 +406,7 @@ def bind(root, rig, objects, track=None):
             _bind_mesh(obj, root, rig, cage, head_height, rec)
 
 
-def ensure(root, rig, objects, track):
+def ensure(root, rig, objects, track, *, species=None):
     """Install adapted head squash/stretch on one creature instance."""
     if head_squish._FIELD in root:
         head_squish._hide_follower(rig)
@@ -379,6 +424,8 @@ def ensure(root, rig, objects, track):
     if not head_meshes:
         return
 
+    if species == "witch":
+        _straighten_witch_nose(rig, head_meshes, track)
     cx, cy, low, high, height, width_x, width_y = _measure_head(rig, head_meshes)
     base = Vector((cx, cy, low))
     crown = Vector((cx, cy, high))
@@ -403,7 +450,17 @@ def ensure(root, rig, objects, track):
     control = rig.pose.bones[head_squish.CONTROL]
     control.lock_rotation = control.lock_scale = (True, True, True)
     control.lock_rotation_w = True
-    control.custom_shape = head_squish._arrow(root, track, height)
+    widget_height = height
+    arrow_offset = Vector((0, height, 0))
+    if species == "witch":
+        # The pointed hat extends asymmetrically beyond the head. Keep the
+        # fitted deformation cage, but place the display handle on the head
+        # axis just above the hat, with the face-sized arrow.
+        head_center = rig.data.bones["头"].head_local
+        widget_height = max(.15, high - low - (high - head_center.z) * .45)
+        delta = Vector((head_center.x - cx, head_center.y - cy, height))
+        arrow_offset = rig.data.bones[head_squish._FOLLOW].matrix_local.to_3x3().inverted() @ delta
+    control.custom_shape = head_squish._arrow(root, track, widget_height)
     control.use_custom_shape_bone_size = False
     control.bone.color.palette = "THEME03"
 
@@ -415,7 +472,7 @@ def ensure(root, rig, objects, track):
     stretch.bulge = 0.65
     stretch.keep_axis = "SWING_Y"
     control.custom_shape_transform = follower
-    control.custom_shape_translation = (0, height, 0)
+    control.custom_shape_translation = arrow_offset
 
     data = bpy.data.lattices.new("头部挤压 · 晶格")
     track(data)
@@ -436,6 +493,8 @@ def ensure(root, rig, objects, track):
 
     head_squish._fit_cage(root, rig, cage, track, None, upgrade=False)
     cage[head_squish._REVISION] = 11
+    if species == "piglin" and root.get("blockloom_creature_key") == "piglin":
+        _restore_piglin_eyelid_widgets(rig)
     _bind_face_widgets(rig, cage, track)
     for obj in head_meshes:
         _bind_mesh(obj, root, rig, cage, height, track)

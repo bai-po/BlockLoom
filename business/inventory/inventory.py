@@ -29,6 +29,7 @@ RESOURCE_VERSION = "V0.6.11-local.1"
 ROOT_NAME = f"OXAL· 物品栏 {RESOURCE_VERSION}"
 POLICY = "NEW_INSTANCE"
 SCOPE = "instance"
+DEFAULT_HUD_DEPTH = .02
 _FRAME_LOCATIONS = (
     1.11346,
     0.838522,
@@ -640,7 +641,9 @@ def _camera_hud(root, rig, scene, reference, tx):
     rig.rotation_mode = "QUATERNION"
     rig.rotation_quaternion = conversion.to_quaternion()
     state = rig.data
-    for name,value in (("HUD深度",1.0),("HUD宽度占比",.2854),("HUD底边距",.001472),("HUD有效深度",1.0),("投影宽度",1.0),("投影高度",1.0),("投影比例",1.0)):
+    # Keep the HUD near the clip plane. Holding it at a full scene unit
+    # forces the camera-depth pass to enlarge nearby items in world space.
+    for name,value in (("HUD深度",DEFAULT_HUD_DEPTH),("HUD宽度占比",.2854),("HUD底边距",.001472),("HUD有效深度",DEFAULT_HUD_DEPTH),("投影宽度",1.0),("投影高度",1.0),("投影比例",1.0)):
         _property(state,name,value,.001,10000)
     _driver(state, '["HUD有效深度"]', "max(reference,near*2)", [("reference",state,'["HUD深度"]'),("near",data,"clip_start")])
     variables = [("depth",state,'["HUD有效深度"]'),("lens",data,"lens"),("sw",data,"sensor_width"),("sh",data,"sensor_height"),("rx",scene,"render.resolution_x"),("ry",scene,"render.resolution_y"),("px",scene,"render.pixel_aspect_x"),("py",scene,"render.pixel_aspect_y")]

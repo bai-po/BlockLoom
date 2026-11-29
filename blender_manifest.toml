@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "oxal_mc_studio"
-version = "0.1.44-beta.78"
+version = "0.1.44-beta.96"
 name = "BlockLoom"
 tagline = "Minecraft skies, characters and assets"
 maintainer = "OXAL Team"
@@ -26,6 +26,7 @@ paths_exclude_pattern = [
     "/uv.lock",
     "/pyrightconfig.json",
     "/AGENTS.md",
+    "/GEMINI.md",
     # Offline, pixel-identical WebP derivatives supply installed catalog icons.
     "/asset/library/preview/*.png",
 ]

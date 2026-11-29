@@ -19,6 +19,7 @@ from .asset_states import register_control
 
 IDENTIFIER = "oxal:lightning"
 _TRIDENT = "minecraft:trident"
+_MIN_TIME_MULTIPLIER = .0001
 
 
 @lru_cache(maxsize=1)
@@ -165,7 +166,8 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
     if isinstance(start, bool) or not isinstance(start, (int, float)) or not math.isfinite(start):
         raise ValueError("雷电触发帧无效")
     fields = (("触发", True, 0, 1), ("高度", 128.0, 0.01, 4096),
-              ("宽度倍率", 1.0, 0.001, 100), ("时间倍率", 1.0, 0.001, 100), ("亮度", 1.0, 0, 100))
+              ("宽度倍率", 1.0, 0.001, 100), ("时间倍率", 1.0, _MIN_TIME_MULTIPLIER, 100),
+              ("亮度", 1.0, 0, 100))
     for key, value, minimum, maximum in fields:
         register_control(root, key, "雷电控制_" + key, key, minimum, maximum, value)
         _property(root, key, value, minimum, maximum)
@@ -173,6 +175,7 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
     root["oxal_mc_studio_effect_fields"] = json.dumps([field[0] for field in fields], ensure_ascii=False)
     mat = _material(transaction, root)
     timeline = schedule(seed)
+    min_flash = min(end - first for first, end, _ in timeline)
     for number, (first, end, shape_seed) in enumerate(timeline):
         vertices, faces = geometry(shape_seed)
         obj = mesh_object(transaction, "雷电 · 闪烁 " + str(number + 1), vertices, faces,
@@ -183,15 +186,25 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
         for axis, key, expression in ((0, "宽度倍率", "max(v,0)"), (1, "宽度倍率", "max(v,0)"),
                                       (2, "高度", "max(v,0)/128")):
             driver(obj, "scale", expression, root, key, axis)
-        ticks = f"((frame-({float(start)!r}))*base/max(fps,1)*20/max(speed,.001))"
+        offset = f"(frame-({float(start)!r}))"
+        rate = f"(20*base/max(fps,1)/max(speed,{_MIN_TIME_MULTIPLIER!r}))"
+        ticks = f"({offset}*{rate})"
         if options.get("_channeling_strike"):
             phase = ticks
         else:
             period = timeline[-1][1]
-            phase = f"({ticks}-floor({ticks}/{period})*{period})"
+            phase = f"({ticks}%{period})"
             if number + 1 < len(timeline):
                 end = timeline[number + 1][0]
-        expression = f"show<.5 or {phase}<{first} or {phase}>={end}"
+        outside_interval = f"({phase}<{first} or {phase}>={end})"
+        # A sub-frame flash can be skipped or sampled at the same phase on
+        # every frame. At maximum speed play each authored flash once per frame.
+        frame_index = f"floor({offset})"
+        if options.get("_channeling_strike"):
+            fast_hidden = f"{frame_index}!={number}"
+        else:
+            fast_hidden = f"{frame_index}%{len(timeline)}!={number}"
+        expression = f"show<.5 or ({fast_hidden} if {rate}>={min_flash} else {outside_interval})"
         for path in ("hide_render", "hide_viewport"):
             curve = driver(obj, path, expression)
             _variables(curve, (("show", root, '["触发"]'), ("speed", root, '["时间倍率"]'),

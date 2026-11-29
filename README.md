@@ -2,7 +2,7 @@
 
 **BlockLoom** 是 OXAL 团队面向 Blender 打造的 Minecraft 风格创作工具插件，围绕 **白珀人模**、**OXAL 天空**、**OXAL 物品栏** 与 **OXAL 资产库** 四大核心模块构建，采用原生骨骼、节点、驱动与关键帧工作流，让作品在停用插件或跨机渲染时依然稳定可用。
 
-- **当前版本**：`0.1.44-Beta_A78`（`BlockLoom_V0.1.44-Beta_A78.zip`）
+- **当前版本**：`0.1.44-Beta_A96`（`BlockLoom_V0.1.44-Beta_A96.zip`）
 - **支持版本**：Blender `4.5`、`5.0`、`5.1`、`5.2`、`5.3`
 - **项目主页**：[oxal.baipo.fun](https://oxal.baipo.fun/)
 - **开源协议**：GPL-3.0-or-later
@@ -38,7 +38,7 @@
 
 ## 安装与使用
 
-1. 前往 [GitHub Releases](https://github.com/bai-po/BlockLoom/releases) 下载对应版本的 `BlockLoom_V0.1.44-Beta_A78.zip`。
+1. 前往 [GitHub Releases](https://github.com/bai-po/BlockLoom/releases) 下载对应版本的 `BlockLoom_V0.1.44-Beta_A96.zip`。
 2. 打开 Blender，进入 **编辑 → 偏好设置 → 插件（Add-ons）**，点击右上角菜单选择 **从磁盘安装（Install from Disk）** 并选中 ZIP 包。
 3. 勾选启用 **BlockLoom**，在 3D 视图右侧边栏（快捷键 `N`）的 **BlockLoom** 标签页中即可使用全部功能。
 
@@ -65,7 +65,7 @@
 在源码根目录使用 Python 3.11+ 执行：
 
 ```bash
-python tool/build_addon.py --output BlockLoom_V0.1.44-Beta_A78.zip
+python tool/build_addon.py --output BlockLoom_V0.1.44-Beta_A96.zip
 ```
 
 构建器仅依赖 Python 标准库，会自动校验各处版本号、资源哈希、Git 跟踪范围与用户插件 ZIP 结构，并自动排除 `.dev/`、测试文件及开发配置。

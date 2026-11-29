@@ -67,10 +67,22 @@ def library_parent(scene, on_rollback):
     return parent
 
 
+_PARTICLE_CATEGORY_LABELS = (
+    ("weather", "天气"),
+    ("equipment", "装备效果"),
+    ("basic", "基础"),
+    ("water", "水体"),
+    ("magic", "魔法与药水"),
+    ("combat", "战斗"),
+    ("physics", "物理"),
+    ("environment", "环境"),
+)
+
+
 def subgroup(parent, label, color, on_rollback):
     matches = [c for c in parent.children if c.get("blockloom_library_group") == label]
     if len(matches) > 1 or (matches and (matches[0].library or matches[0].users != 1)):
-        raise ValueError("生物分类合集被共享或重复：" + label)
+        raise ValueError("资产分类合集被共享或重复：" + label)
     if matches:
         return matches[0]
     collection = bpy.data.collections.new(label)
@@ -79,6 +91,45 @@ def subgroup(parent, label, color, on_rollback):
     collection.color_tag = color
     parent.children.link(collection)
     return collection
+
+
+def category_collection(scene, *, identifier="", categories=(), image_kind=None, on_rollback):
+    """Resolve the library destination for a block, particle, or image asset."""
+    ensure_mutation_allowed()
+    library = library_parent(scene, on_rollback)
+    if image_kind is not None:
+        group = subgroup(library, "图片资产", "COLOR_03", on_rollback)
+        label = "图片方块" if image_kind == "BLOCK" else "图片物品"
+        return subgroup(group, label, "COLOR_03", on_rollback)
+    if identifier.startswith("oxal:"):
+        group = subgroup(library, "粒子资产", "COLOR_06", on_rollback)
+        cat_set = set(categories)
+        label = next((title for cid, title in _PARTICLE_CATEGORY_LABELS if cid in cat_set), None)
+        if label is None:
+            label = (
+                "原生粒子发生器"
+                if identifier.startswith(("oxal:v14_", "oxal:java_")) or identifier == "oxal:spores"
+                else "粒子特效"
+            )
+        return subgroup(group, label, "COLOR_06", on_rollback)
+    return subgroup(library, "方块物品", "COLOR_04", on_rollback)
+
+
+def is_library_group(scene, collection):
+    """Return True if `collection` is a verified shared category folder under `资产库`."""
+    if not isinstance(collection, bpy.types.Collection):
+        return False
+    if (
+        not collection.get("blockloom_library_group")
+        or collection.library
+        or collection.override_library
+        or collection.users != 1
+    ):
+        return False
+    library = current(scene)
+    if library is None:
+        return False
+    return collection in tuple(library.children_recursive)
 
 
 def _references(value, target):
@@ -97,6 +148,8 @@ def creature_parent(scene, root):
         for group in library.children:
             if group.get("blockloom_library_group") != "生物" or group.users != 1:
                 continue
+            if group.children.get(root.name) == root and not any(_references(v, root) for v in group.values()):
+                return group
             for folder in group.children:
                 if (folder.get("blockloom_library_group") and folder.users == 1
                         and folder.children.get(root.name) == root
@@ -108,10 +161,19 @@ def creature_parent(scene, root):
 def is_native_parent(scene, parent, child):
     """A narrow deletion exemption for this exact native membership edge.
 
-    Callers must first prove the child is their own instance Collection. A
+    Callers must first prove the child is their own instance Collection or Object. A
     custom property referencing it is not native membership and is refused.
     """
-    if (not isinstance(child, bpy.types.Collection) or parent != current(scene)
-            or parent.children.get(child.name) != child):
+    if isinstance(child, bpy.types.Collection):
+        if parent == current(scene) and parent.children.get(child.name) == child:
+            return not any(_references(value, child) for value in parent.values())
+        if is_library_group(scene, parent) and parent.children.get(child.name) == child:
+            return not any(_references(value, child) for value in parent.values())
         return False
-    return not any(_references(value, child) for value in parent.values())
+    if (
+        isinstance(child, bpy.types.Object)
+        and is_library_group(scene, parent)
+        and parent.objects.get(child.name) == child
+    ):
+        return not any(_references(value, child) for value in parent.values())
+    return False

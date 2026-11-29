@@ -7,11 +7,12 @@ import bpy
 
 from ...util.packed_images import rebase_native_image
 from ...util.resources import AppendTransaction, live_ids
+from . import asset_camera_facing
 from . import asset_catalog as catalog
 from .asset_geometry import ORIGINAL_IMAGE, ORIGINAL_PATH, TEXTURE_KEY, driver
 
 
-def billboard(transaction,obj, *, point_at_camera=False, plane_rotation: float | tuple[float, ...]=math.pi/2, upright=False):
+def billboard(transaction,obj, *, root, point_at_camera=False, plane_rotation: float | tuple[float, ...]=math.pi/2, upright=False):
     """Resolve the active render camera in native object-relative coordinates."""
     tree=transaction.track(bpy.data.node_groups.new("投射物 · 原生镜头朝向","GeometryNodeTree"))
     tree.interface.new_socket(name="Geometry",in_out="INPUT",socket_type="NodeSocketGeometry")
@@ -62,7 +63,10 @@ def billboard(transaction,obj, *, point_at_camera=False, plane_rotation: float |
     tree.links.new(entry.outputs["Geometry"],move.inputs["Geometry"])
     tree.links.new(orient.outputs[0],move.inputs["Position"])
     tree.links.new(move.outputs[0],output.inputs["Geometry"])
-    cast(bpy.types.NodesModifier,obj.modifiers.new("原生镜头朝向","NODES")).node_group=tree
+    modifier = cast(bpy.types.NodesModifier,obj.modifiers.new("原生镜头朝向","NODES"))
+    modifier.node_group = tree
+    for channel in ("show_viewport", "show_render"):
+        asset_camera_facing.bind(obj, modifier.path_from_id(channel), root)
 
 
 def build(transaction,scene,collection,root,identifier,options):
@@ -111,6 +115,9 @@ def build(transaction,scene,collection,root,identifier,options):
         for item in appended:
             if isinstance(item,bpy.types.GeometryNodeTree):
                 bridge(transaction,scene,root,item)
+    for item in appended:
+        if isinstance(item,bpy.types.GeometryNodeTree):
+            asset_camera_facing.native_projectile(item, root)
     materials={mat for obj in objects if obj.type=="MESH" for mat in cast(bpy.types.Mesh,obj.data).materials if mat}
     replacements={}
     for material in materials:

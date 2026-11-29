@@ -1,6 +1,7 @@
 """Asset capability registration and explicit presentation publication."""
 
 import json
+from functools import partial
 from typing import Any, cast
 
 import bpy
@@ -9,10 +10,13 @@ from bpy.types import Scene
 
 from ..business.asset import assets as tool
 from ..core.commands import CommandEndpoint
-from ..core.runtime import ensure_mutation_allowed
+from ..core.runtime import ensure_mutation_allowed, get_bus, mutation_allowed
 from ..util.resources import prepare_creation_options, resolve_scene
 
 _previews = None
+_PREVIEW_TOPIC = "assets.restore_thumbnail"
+_preview_requests: dict[str, str] = {}
+_unavailable_previews: set[str] = set()
 
 
 def execute(scene_uid, options):
@@ -101,6 +105,7 @@ class AssetEndpoint(CommandEndpoint):
                 selected = result.get("selected_identifier", "")
                 if not selected and 0 <= state.index < len(state.rows):
                     selected = state.rows[state.index].identifier
+                with_preview = {item["identifier"] for item in result.get("previews", ())}
                 state.rows.clear()
                 for item in result["catalog"]:
                     row = state.rows.add()
@@ -110,6 +115,7 @@ class AssetEndpoint(CommandEndpoint):
                     row.defaults_json = json.dumps(item.get("defaults", {}))
                     row.shape_schema_json = json.dumps(item.get("shape_schema", {}))
                     row.mining_supported = item.get("mining_supported", False)
+                    row.has_preview = row.identifier in with_preview
                 state.index = next((index for index, row in enumerate(state.rows) if row.identifier == selected), 0)
                 state.page = int(result.get("page", 0))
                 state.pages = int(result.get("pages", 1))
@@ -121,18 +127,8 @@ class AssetEndpoint(CommandEndpoint):
             previews = result.get("previews", [])
             if "preview" in result:
                 previews = [*previews, result["preview"]]
-            if _previews is not None:
-                rows = {row.identifier: row for row in state.rows}
-                for item in previews:
-                    key, path = item["identifier"], item["path"]
-                    try:
-                        if key not in _previews:
-                            _previews.load(key, path, "IMAGE")
-                        if key in rows:
-                            rows[key].icon_id = _previews[key].icon_id
-                    except (OSError, RuntimeError, KeyError):
-                        if key in rows:
-                            rows[key].icon_id = 0
+            for item in previews:
+                _load_preview(item["identifier"], item["path"])
             if "variants" in result:
                 from ..ui.assets import publish_variant_editor
 
@@ -154,7 +150,74 @@ def submit(scene_uid, options):
     return endpoint.submit(scene_uid, options)
 
 
-def particle_icon(identifier):
+def cached_icon(key):
+    """Resolve the session-local ID without loading files in draw code."""
+    preview = _previews.get(key) if _previews is not None else None
+    return preview.icon_id if preview is not None else 0
+
+
+def display_icon(key, catalog_kind):
+    """Read the icon and queue presentation-only recovery on a cache miss."""
+    icon = cached_icon(key)
+    if icon or not key or _previews is None or key in _unavailable_previews or not mutation_allowed():
+        return icon
+    try:
+        bus = get_bus()
+        request = _preview_requests.get(key)
+        if request is None or not bus.is_pending(request):
+            _preview_requests[key] = bus.send(
+                _PREVIEW_TOPIC, payload={"key": key, "catalog": catalog_kind},
+                on_result=partial(_preview_reply, key))
+    except RuntimeError:
+        # A later draw can retry if the shared queue was full or shutting down.
+        pass
+    return 0
+
+
+def _preview_reply(key, reply):
+    if _preview_requests.get(key) == reply.request_id:
+        _preview_requests.pop(key, None)
+
+
+def _restore_thumbnail(message):
+    ensure_mutation_allowed()
+    key = message.payload["key"]
+    if _previews is None or key in _previews:
+        return
+    try:
+        match message.payload["catalog"]:
+            case "creatures":
+                load_creature_icon(key)
+            case "particles":
+                load_particle_icon(key)
+            case _:
+                from ..business.asset.asset_catalog import preview_path
+
+                path = preview_path(key)
+                if path is not None:
+                    _load_preview(key, path)
+    finally:
+        if key not in _previews:
+            _unavailable_previews.add(key)
+
+
+def _load_preview(key, path):
+    if _previews is None or key in _previews:
+        return
+    try:
+        preview = _previews.load(key, str(path), "IMAGE")
+        if not all(preview.icon_size):
+            del _previews[key]
+    except (OSError, RuntimeError, ValueError, KeyError):
+        if key in _previews:
+            del _previews[key]
+    if key in _previews:
+        _unavailable_previews.discard(key)
+    else:
+        _unavailable_previews.add(key)
+
+
+def load_particle_icon(identifier):
     from ..business.asset import asset_catalog as catalog
 
     if _previews is None:
@@ -168,25 +231,27 @@ def particle_icon(identifier):
             path = (catalog.ROOT / record["icon"] if "icon" in record else
                     catalog.resource("minecraft:" + record["preview"], "textures", ".png"))
         if path and path.is_file():
-            _previews.load(identifier, str(path), "IMAGE")
-    return _previews[identifier].icon_id if identifier in _previews else 0
+            _load_preview(identifier, path)
 
 
-def creature_icon(name):
+def load_creature_icon(name):
     from ..business.asset.creatures import icon_path
 
-    if _previews is None:
-        return 0
-    if name not in _previews:
-        _previews.load(name, str(icon_path(name)), "IMAGE")
-    return _previews[name].icon_id
+    if _previews is not None and name not in _previews:
+        _load_preview(name, icon_path(name))
 
 
 def register():
     global _previews
     _previews = bpy.utils.previews.new()
     try:
-        endpoint.register()
+        bus = get_bus()
+        bus.register(_PREVIEW_TOPIC, _restore_thumbnail)
+        try:
+            endpoint.register()
+        except Exception:
+            bus.unregister(_PREVIEW_TOPIC)
+            raise
     except Exception:
         bpy.utils.previews.remove(_previews)
         _previews = None
@@ -196,6 +261,9 @@ def register():
 def unregister():
     global _previews
     endpoint.unregister()
+    get_bus().unregister(_PREVIEW_TOPIC)
+    _preview_requests.clear()
+    _unavailable_previews.clear()
     if _previews is not None:
         bpy.utils.previews.remove(_previews)
         _previews = None

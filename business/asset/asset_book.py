@@ -42,6 +42,8 @@ def build_entry(transaction,scene,collection,root,identifier,options,material_fo
         if scene.camera:
             facing=obj.constraints.new('TRACK_TO');facing.name='符文朝向渲染相机'
             facing.target=scene.camera;facing.track_axis='TRACK_NEGATIVE_Y';facing.up_axis='UP_Z'
+            from .asset_camera_facing import bind
+            bind(obj, facing.path_from_id("influence"), root)
     root[SCHEMA]=1
     return True
 

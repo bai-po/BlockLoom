@@ -411,6 +411,8 @@ def build(tx,scene,collection,root,options,material_for):
     links.new(live,instances.inputs["Selection"])
     links.new(sprite.outputs["Geometry"],instances.inputs["Instance"])
     links.new(camera_info.outputs["Rotation"],instances.inputs["Rotation"])
+    from .asset_camera_facing import rotation
+    rotation(group, camera_info.outputs["Rotation"], root)
     links.new(scale,instances.inputs["Scale"])
     realized = nodes.new("GeometryNodeRealizeInstances")
     links.new(instances.outputs["Instances"],realized.inputs["Geometry"])

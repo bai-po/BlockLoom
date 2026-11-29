@@ -17,6 +17,8 @@ from bpy.props import (
 )
 from bpy.types import Object, PropertyGroup, UIList
 
+from ..business.asset.asset_camera_facing import PROPERTY as CAMERA_FACING
+from ..business.asset.asset_camera_facing import available as can_upgrade_camera_facing
 from ..business.asset.asset_effects import CONTROL_LABELS
 from ..business.asset.asset_poses import POSES
 from ..business.asset.asset_rigs import ALIASES, control_bone_name
@@ -136,7 +138,7 @@ CATEGORIES = (
 class OXALMCSTUDIO_PG_asset_row(PropertyGroup):
     identifier: StringProperty()
     label: StringProperty()
-    icon_id: IntProperty()
+    has_preview: BoolProperty(options={"SKIP_SAVE"})
     schema_json: StringProperty(default="{}")
     defaults_json: StringProperty(default="{}")
     shape_schema_json: StringProperty(default="{}")
@@ -365,7 +367,7 @@ def _open_creature_catalog(state, context):
             continue
         row = rows.add()
         row.identifier, row.name, row.label = identifier, label + " " + game_id, label
-        row.icon_id = assets.creature_icon(identifier)
+        assets.load_creature_icon(identifier)
         if identifier == selected:
             selected_index = len(rows) - 1
     state.creature_index = selected_index
@@ -384,7 +386,7 @@ def _refresh_particle_rows(state, context):
     for entry in sorted(matches, key=lambda entry: entry.identifier.startswith("minecraft:")):
         row = rows.add()
         row.identifier, row.label, row.name = entry.identifier, entry.label, entry.label
-        row.icon_id = assets.particle_icon(entry.identifier)
+        assets.load_particle_icon(entry.identifier)
         if entry.identifier == selected:
             index = len(rows) - 1
     state.particle_index = index
@@ -508,7 +510,8 @@ class OXALMCSTUDIO_UL_assets(UIList):
         flt_flag=0,
     ):
         if item is not None:
-            layout.label(text=item.label, icon_value=item.icon_id)
+            icon_value = 0 if self.list_id == "packs" else assets.display_icon(item.identifier, self.list_id)
+            layout.label(text=item.label, icon_value=icon_value)
 
 
 def _action(layout, label, action, icon="NONE"):
@@ -682,7 +685,7 @@ def draw_creatures(layout, context, *, show_catalog=True):
 
 
 def _draw_creature_styles(layout, state, root, rig):
-    from ..business.asset.creature_parts import ARM_SWITCH, option_value
+    from ..business.asset.creature_parts import option_value
     from ..business.asset.limb_styles import STYLE, STYLE_LABELS
 
     def choices(label):
@@ -724,13 +727,6 @@ def _draw_creature_styles(layout, state, root, rig):
                 button.action = "CREATURE_STYLE"
                 button.creature_part = field
                 button.creature_enabled = bool(enabled)
-        if rig.get("oxal_humanoid_can_fold") and not rig.get(ARM_SWITCH):
-            present = option_value(root, rig, "player_arms")
-            if present is not None:
-                button = _action(layout, ("移除" if present else "添加") + "独立手臂", "CREATURE_STYLE",
-                                 "REMOVE" if present else "ADD")
-                button.creature_part = "player_arms"
-                button.creature_enabled = not present
     row = choices("四肢弯折")
     row.context_pointer_set("blockloom_style_rig", rig)
     for value, label in enumerate(STYLE_LABELS):
@@ -740,6 +736,20 @@ def _draw_creature_styles(layout, state, root, rig):
         button.limb_style = value
     if "blockloom_heat" in rig:
         layout.prop(rig, '["blockloom_heat"]', text="红温", slider=True)
+    from ..business.asset.creature_controls import (
+        WITCH_HAT_STRETCH,
+        robe_controls_need_restore,
+    )
+
+    if WITCH_HAT_STRETCH in rig:
+        if rig.animation_data and rig.animation_data.drivers.find(f'["{WITCH_HAT_STRETCH}"]') is not None:
+            layout.label(text="帽子拉伸：用模型左侧顶部滑块切换")
+        else:
+            layout.prop(rig, f'["{WITCH_HAT_STRETCH}"]')
+
+    if robe_controls_need_restore(rig):
+        repair = _action(layout, "恢复袍摆切换控件", "CREATURE_STYLE", "FILE_REFRESH")
+        repair.creature_part = "restore_robe_controls"
     if root.get("blockloom_parts_version") and rig.get("oxal_humanoid_armor_supported"):
         armor = _section(layout.box(), state, "creature_armor_open")
         if armor is not None:
@@ -754,6 +764,13 @@ def _draw_creature_styles(layout, state, root, rig):
                 button = _action(col, title, "CREATURE_STYLE", icon)
                 button.creature_part = field
                 button.creature_enabled = adding
+
+
+def _draw_camera_facing(layout, root):
+    if CAMERA_FACING in root:
+        layout.prop(root, '["' + CAMERA_FACING + '"]', text=CAMERA_FACING)
+    elif can_upgrade_camera_facing(root):
+        _action(layout, "补加镜头朝向开关", "CAMERA_FACING_UPGRADE")
 
 
 def _draw_firework_controls(layout, root):
@@ -784,6 +801,7 @@ def _draw_firework_controls(layout, root):
         drawn.add(key)
 
     is_item = root.get(IDENTIFIER) == "minecraft:firework_rocket"
+    _draw_camera_facing(layout, root)
     launch = layout.column(align=True)
     launch.label(text="发射", icon="ORIENTATION_LOCAL")
     if is_item:
@@ -1001,6 +1019,8 @@ def draw(layout, context):
                 "effect_speed": "特效速度",
                 **CONTROL_LABELS,
             }
+            if not firework_item:
+                _draw_camera_facing(library, active)
             dynamic_specs = json.loads(control_owner.get("oxal_mc_studio_state_controls","[]"))
             dynamic_keys = {value for spec in dynamic_specs for value in (spec["key"],spec["property"])}
             for prop, label in controls.items():
@@ -1111,8 +1131,9 @@ def draw(layout, context):
             for destination, label, icon in (("ORIGIN", "原点导入", "WORLD"), ("CURSOR", "游标导入", "PIVOT_CURSOR")):
                 _action(actions, label, "PARTICLE_IMPORT", icon).destination = destination
             selected_particle = state.particle_rows[state.particle_index]
-            if selected_particle.icon_id:
-                actions.template_icon(icon_value=selected_particle.icon_id, scale=3.0)
+            particle_icon = assets.display_icon(selected_particle.identifier, "particles")
+            if particle_icon:
+                actions.template_icon(icon_value=particle_icon, scale=3.0)
             chosen = selected_particle.identifier
             particles.label(text=chosen, translate=False)
             method = ("原版物品 · 连同物品导入" if chosen.startswith("minecraft:") else
@@ -1130,6 +1151,7 @@ def draw(layout, context):
         elif active is not None and particle_active:
             particles.label(text=active.name)
             _action(particles, "移除所选粒子实例", "REMOVE", "TRASH")
+            _draw_camera_facing(particles, active)
             rails = {spec["name"]: spec["bone"] for spec in json.loads(active.get("骨骼控件", "[]"))}
             for field in json.loads(active.get("oxal_mc_studio_effect_fields", "[]")):
                 if field in rails and active.pose:

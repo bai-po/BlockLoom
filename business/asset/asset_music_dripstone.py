@@ -44,7 +44,7 @@ def _music(tx, collection, root, short, material_for):
     )
     obj = textured_card(tx, material_for, "particle/note", (1, 1, 1), "演奏音符")
     _attach(obj, collection, root)
-    billboard(tx, obj, plane_rotation=0.0)
+    billboard(tx, obj, root=root, plane_rotation=0.0)
     obj.scale = (0.22,) * 3
     # A note lives for six game ticks. The jukebox emits one per second.
     period = 1 if short == "jukebox" else 0.5
@@ -327,7 +327,7 @@ def _spike(tx, collection, root, short, material_for, state):
     ):
         obj = textured_card(tx, material_for, "particle/" + texture, color, kind)
         _attach(obj, collection, root)
-        billboard(tx, obj, plane_rotation=0.0)
+        billboard(tx, obj, root=root, plane_rotation=0.0)
         obj.scale = (0.065,) * 3
         for axis, xyz in enumerate("xyz"):
             native(

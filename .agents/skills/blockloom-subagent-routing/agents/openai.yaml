@@ -1,0 +1,4 @@
+interface:
+  display_name: "BlockLoom 子代理分工"
+  short_description: "按能力分配已授权的子代理，划定修改边界并逐项验收交付证据"
+  default_prompt: "用 $blockloom-subagent-routing 为这项工作拆分可并行子任务，选择模型、推理档位和验收方式。"

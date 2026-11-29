@@ -474,10 +474,9 @@ def _assign_materials(transaction, changes, *, commit=True):
         raise
 
 
-def _new_root(transaction, identifier, label, *, special=True, creation_id=None, object_root=None):
+def _new_root(transaction, identifier, label, *, collection=None, special=True, creation_id=None, object_root=None):
     if object_root is not None and (object_root not in transaction.ids or object_root.type != "MESH" or object_root.data not in transaction.ids):
         raise ValueError("图片资产根必须是本次明确创建的Mesh")
-    collection = transaction.track(bpy.data.collections.new(label))
     if object_root is None:
         data = transaction.track(bpy.data.armatures.new(label + " · 骨架")) if special and asset_rigs.requires_rig(identifier) else None
         root = transaction.track(bpy.data.objects.new(label, data))
@@ -493,7 +492,9 @@ def _new_root(transaction, identifier, label, *, special=True, creation_id=None,
     )
     root[IDENTIFIER] = identifier
     root["oxal_mc_studio_source_version"] = catalog.VERSION
-    collection[ASSET_ID], collection[INSTANCE] = RESOURCE_ID, root[INSTANCE]
+    if collection is None:
+        collection = transaction.track(bpy.data.collections.new(label))
+        collection[ASSET_ID], collection[INSTANCE] = RESOURCE_ID, root[INSTANCE]
     collection.objects.link(root)
     return collection, root
 
@@ -787,17 +788,29 @@ def import_asset(scene, options):
         if not options.get("special",False):
             raise ValueError("独立视觉效果需要开启特殊模型")
     if destination == "SLOT":
-        return _import_slot(scene,options,identifier,entry.label)
+        return _import_slot(scene, options, identifier, entry.label, entry.categories)
     if destination == "DISPLAY":
         _,count,_ = _display_target(scene, options)
         options = {**options,"special":False,"context":"on_shelf" if count == 3 else "fixed","complete_structure":False}
     with geometry.Creation() as transaction:
-        collection, root = _new_root(transaction, identifier, entry.label, special=bool(options.get("special",False)),creation_id=creation_id)
+        from .asset_collections import category_collection
+
+        target_collection = category_collection(
+            scene,
+            identifier=identifier,
+            categories=entry.categories,
+            on_rollback=transaction.on_rollback,
+        )
+        collection, root = _new_root(
+            transaction,
+            identifier,
+            entry.label,
+            collection=target_collection,
+            special=bool(options.get("special", False)),
+            creation_id=creation_id,
+        )
         _build(transaction, scene, collection, root, identifier, options)
         root.location = position if destination == "CURSOR" else (0, 0, 0)
-        from .asset_collections import publish as publish_collection
-
-        publish_collection(transaction, scene, collection)
         if options.get("special",False):
             asset_rigs.build_subrigs(transaction, scene, collection, root, identifier)
         asset_rigs.build(transaction, scene, collection, root, identifier)
@@ -872,6 +885,9 @@ def _representation(transaction,scene,collection,root,identifier,context,options
                 child.parent = display
     else:
         pivot.matrix_basis = display_matrix
+        if identifier == "minecraft:trident":
+            from ..inventory.inventory_projection import HELD_FIT, TRIDENT_HELD_FIT
+            pivot[HELD_FIT] = TRIDENT_HELD_FIT
         from .asset_slot_states import build as build_slot_states
         build_slot_states(transaction,scene,collection,root,pivot,identifier,context,options,_representation)
     for child in tuple(pivot.children_recursive):
@@ -879,11 +895,26 @@ def _representation(transaction,scene,collection,root,identifier,context,options
     return pivot
 
 
-def _import_slot(scene,options,identifier,label):
+def _import_slot(scene, options, identifier, label, categories=()):
     from ..inventory import inventory_slots
     target = inventory_slots.resolve_target(scene,options.get("inventory_target",{}))
     with geometry.Creation() as transaction:
-        collection,root = _new_root(transaction,identifier,label,special=False,creation_id=options["creation_id"])
+        from .asset_collections import category_collection
+
+        target_collection = category_collection(
+            scene,
+            identifier=identifier,
+            categories=categories,
+            on_rollback=transaction.on_rollback,
+        )
+        collection, root = _new_root(
+            transaction,
+            identifier,
+            label,
+            collection=target_collection,
+            special=False,
+            creation_id=options["creation_id"],
+        )
         gui = _representation(transaction,scene,collection,root,identifier,"gui",options,"GUI")
         held = None
         if target.view_mode == "FIRST_PERSON":
@@ -895,9 +926,6 @@ def _import_slot(scene,options,identifier,label):
         root["oxal_mc_studio_pack_digest"] = options.get("pack_digest",scene.get("oxal_mc_studio_future_pack",""))
         root["oxal_mc_studio_presentation_context"] = "slot"
         root["oxal_mc_studio_geometry_kind"] = "BLOCK" if catalog.resource(identifier,"blockstates").is_file() else "ITEM"
-        from .asset_collections import publish as publish_collection
-
-        publish_collection(transaction, scene, collection)
         _intrinsic_glint(transaction, root)
         change = inventory_slots.bind_source(transaction,root,options["inventory_target"],quantity=int(options.get("quantity",1)),replace=bool(options.get("replace",False)),gui_representation=gui,held_representation=held)
         from .asset_removal import plan as removal_plan
@@ -961,8 +989,22 @@ def image_asset(scene, options):
             if kind == "ITEM"
             else geometry.box(transaction, path.stem, (0, 0, 0), (16, 16, 16), mat)
         )
-        collection, root = _new_root(transaction, "image:" + path.name, path.stem, special=False,
-                                     creation_id=creation_id, object_root=obj if destination != "SLOT" else None)
+        from .asset_collections import category_collection
+
+        target_collection = category_collection(
+            scene,
+            image_kind=kind,
+            on_rollback=transaction.on_rollback,
+        )
+        collection, root = _new_root(
+            transaction,
+            "image:" + path.name,
+            path.stem,
+            collection=target_collection,
+            special=False,
+            creation_id=creation_id,
+            object_root=obj if destination != "SLOT" else None,
+        )
         if obj != root:
             collection.objects.link(obj)
             obj.parent = root
@@ -980,9 +1022,6 @@ def image_asset(scene, options):
         root.location = position if destination == "CURSOR" else (0, 0, 0)
         if destination == "DISPLAY":
             bind_display(scene, root, options, transaction=transaction)
-        from .asset_collections import publish as publish_collection
-
-        publish_collection(transaction, scene, collection)
         change = None
         if slot_target is not None:
             from .asset_display import slot_transform
@@ -1785,11 +1824,19 @@ def enchant(scene, options, remove=False):
 
 
 def _rebuild_target(scene, root):
+    from .asset_collections import is_library_group
+
     collections = tuple(root.users_collection)
-    if len(collections) != 1 or collections[0].get(INSTANCE) != root[INSTANCE]:
+    if len(collections) != 1:
         raise ValueError("资产根链接到其它合集，未重建")
     collection = collections[0]
-    require_owned(root,(root,collection))
+    shared_group = is_library_group(scene, collection)
+    if shared_group:
+        require_owned(root, (root,))
+    else:
+        if collection.get(INSTANCE) != root[INSTANCE]:
+            raise ValueError("资产根链接到其它合集，未重建")
+        require_owned(root, (root, collection))
     if any(collection in tuple(other.collection.children_recursive) for other in bpy.data.scenes if other != scene):
         raise ValueError("资产合集由多个场景共享，未重建")
     image_root = is_mesh_root(root)
@@ -1803,7 +1850,7 @@ def _rebuild_target(scene, root):
             if obj.get("oxal_mc_studio_display_host") != root and not (obj.parent == root and obj.get("oxal_mc_studio_display_target") == root[INSTANCE]):
                 raise ValueError("独立子资产绑定关系无法核验，未重建")
     for obj in children:
-        if any(not owns(root,owner) for owner in obj.users_collection):
+        if any(not owns(root, owner) and not (shared_group and owner == collection) for owner in obj.users_collection):
             raise ValueError("资产部件链接到用户合集，未覆盖")
         if obj.type == "MESH" and (obj.data.shape_keys or (obj.data.animation_data and (obj.data.animation_data.action or obj.data.animation_data.nla_tracks))):
             raise ValueError("资产网格含用户拓扑动画，保留现状，未重建")
@@ -2097,4 +2144,8 @@ def execute(scene_uid: int, options):
         return asset_mining.add(scene, root)
     if action in {"REBUILD","REPAIR"}:
         return rebuild(scene, options)
+    if action == "CAMERA_FACING_UPGRADE":
+        from .asset_camera_facing import upgrade
+
+        return upgrade(find_root(scene, str(options.get("instance", ""))))
     raise ValueError("未知资产操作")

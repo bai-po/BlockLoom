@@ -141,7 +141,7 @@ def _particle_system(transaction, scene, collection, root, material_for, label, 
     prototype.location=(0,0,-10000)
     prototype.hide_select=True
     from .asset_projectile_effects import billboard
-    billboard(transaction,prototype,plane_rotation=0)
+    billboard(transaction,prototype,root=root,plane_rotation=0)
     emitter = mesh_object(transaction,label,
         [(-.025,-.025,0),(.025,-.025,0),(.025,.025,0),(-.025,.025,0)],[(0,1,2,3)],
         [[(0,0),(1,0),(1,1),(0,1)]],[],[0])
@@ -305,7 +305,7 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
                 driver(obj,prop,"v!=1 and v!=4" if short=="firework_rocket" else "v!=1",root,EFFECT_PHASE)
             if spec.get("billboard"):
                 from .asset_projectile_effects import billboard
-                billboard(transaction, obj, upright=short == "egg")
+                billboard(transaction, obj, root=root, upright=short == "egg")
     if impact.get("kind") not in {None,"none"}:
         from .asset_projectile_effects import build as native_effects
         native_effects(transaction,scene,collection,root,identifier,options)

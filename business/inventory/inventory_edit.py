@@ -26,7 +26,7 @@ from ...util.resources import (
     resolve_scene,
     resolve_view_layer,
 )
-from .inventory import _driver, _validate_camera
+from .inventory import DEFAULT_HUD_DEPTH, _driver, _validate_camera
 from .inventory_native import clean_derived, driver_baseline, driver_owners, owner_roles
 from .inventory_slots import HOST, resolve_inventory
 
@@ -234,6 +234,11 @@ class InventoryCommands:
                             rig.data[name] = after
                 if reference is not None and action in {"repair", "camera"}:
                     _follow(root, reference)
+                if action == "repair" and root.get("独立视角") == "FIRST_PERSON" and rig.data.get("HUD深度") == 1.0:
+                    from ..human.human_armor import animated
+                    if not animated(rig.data, '["HUD深度"]'):
+                        rig.data["HUD深度"] = DEFAULT_HUD_DEPTH
+                        rig.data.update_tag()
                 from .inventory_hands import native_channels
                 native_channels(rig)
                 if root.get("独立视角") == "FIRST_PERSON" and action in {"repair", "hands"}:

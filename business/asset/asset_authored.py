@@ -328,7 +328,7 @@ def attachments(transaction, scene, collection, root, identifier, material_for, 
         obj.location = end
         asset_rigs._bind(obj, root, "鱼钩")
         from .asset_projectile_effects import billboard
-        billboard(transaction,obj,point_at_camera=True)
+        billboard(transaction,obj,root=root,point_at_camera=True)
         for path in ("hide_render", "hide_viewport"):
             geometry.driver(obj, path, "not v", root, "鱼线展开")
     else:

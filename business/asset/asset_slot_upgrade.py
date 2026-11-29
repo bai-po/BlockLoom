@@ -8,6 +8,7 @@ from mathutils import Matrix
 from ...util.ownership import owns, require_owned
 from ...util.resources import INSTANCE
 from ..inventory import inventory_slots
+from ..inventory.inventory_projection import HELD_FIT, held_matrix
 from . import asset_display, asset_item_geometry
 
 GUI_DISPLAY = "库存 · GUI显示变换"
@@ -175,12 +176,15 @@ def updates(scene, root, mapping, old_objects):
             result[old] = new.matrix_basis.copy()
     fresh_held = next((new for new, old in mapping.items() if old == held), None)
     if (held is not None and fresh_held is not None and fresh_held.get(POSE_SCHEMA) == 1
-            and held.get(POSE_SCHEMA) != 1):
-        from ..inventory.inventory_projection import held_matrix
-
+            and (held.get(POSE_SCHEMA) != 1 or held.get(HELD_FIT) != fresh_held.get(HELD_FIT))):
         _frame(root, held, target, gui=False)
         context = "firstperson_lefthand" if target.handedness == "LEFT" else "firstperson_righthand"
-        expected = _trs(held_matrix(root, held, asset_display.transform(display_identifier, context), target))
+        if held.get(POSE_SCHEMA) == 1:
+            previous_display = asset_display.slot_transform(
+                display_identifier, context, visual_profile=held.get("oxal_mc_studio_slot_visual_profile"))
+        else:
+            previous_display = asset_display.transform(display_identifier, context)
+        expected = _trs(held_matrix(root, held, previous_display, target, fit=held.get(HELD_FIT)))
         if not _near(held.matrix_basis, expected):
             raise ValueError("旧物品栏持物变换已修改，未覆盖")
         result[held] = held_matrix(root, fresh_held, fresh_held.matrix_basis.copy(), target)

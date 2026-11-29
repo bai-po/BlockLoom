@@ -78,6 +78,6 @@ def build(tx, scene, collection, root, identifier, options, material_for):
         if lit is not None and "true" in values:
             curve.driver.expression += " and floor(lit+.5)=="+str(values.index("true"))
             _variable(curve, "lit", root, '["'+lit+'"]')
-    billboard(tx, sprite, point_at_camera=True)
+    billboard(tx, sprite, root=root, point_at_camera=True)
     root["oxal_mc_studio_redstone_native"] = True
     return True

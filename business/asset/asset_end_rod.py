@@ -95,6 +95,8 @@ def build(tx,scene,collection,root,options,material_for):
             track = cast(Any,obj.constraints.new("TRACK_TO"))
             track.target = camera
             track.track_axis,track.up_axis = "TRACK_NEGATIVE_Y","UP_Z"
+            from .asset_camera_facing import bind
+            bind(obj, track.path_from_id("influence"), root)
     root[SCHEMA] = 1
 
 

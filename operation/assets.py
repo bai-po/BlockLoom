@@ -306,9 +306,12 @@ class OXALMCSTUDIO_OT_asset_action(Operator):
             if self.action == "CATALOG_OPEN":
                 state = getattr(context.window_manager, STATE_PROPERTY)
                 loaded = json.dumps([state.search, state.category, state.page], ensure_ascii=False)
-                if state.catalog_loaded == loaded:
+                if state.catalog_loaded == loaded and all(
+                    not row.has_preview or assets.cached_icon(row.identifier) for row in state.rows
+                ):
                     return {"FINISHED"}
-                options["page"] = 0
+                if state.catalog_loaded != loaded:
+                    options["page"] = 0
             if self.action == "CATALOG":
                 options["page"] = 0
             elif self.action == "CATALOG_PAGE":
