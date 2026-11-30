@@ -134,7 +134,10 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
     with AppendTransaction(LIBRARY) as txn, ExitStack() as links:
         root = txn.append_collection(name)
         from . import creature_packs
-        from .creature_parts import use_double_sided_materials
+        from .creature_parts import (
+            fit_baby_zombie_villager_shoulders,
+            use_double_sided_materials,
+        )
         use_double_sided_materials(txn)
         digest = options.get("pack_digest", scene.get("oxal_mc_studio_future_pack", ""))
         if digest:
@@ -152,6 +155,7 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         if len(rigs) != 1 or root.get("blockloom_creature_version") != CREATURE_SOURCE_VERSION:
             raise ValueError("生物资源版本或骨架不匹配")
         rig = rigs[0]
+        fit_baby_zombie_villager_shoulders(txn, root.get("blockloom_creature_key"), tuple(root.all_objects))
         for key in (
             "oxal_humanoid_player_arms",
             "oxal_humanoid_armor_HEAD",

@@ -197,7 +197,9 @@ def build_entry(transaction, scene, collection, root, identifier, options, mater
         item.use_rotations = False
         item.use_rotation_instance = True
         assert item.effector_weights is not None
-        item.effector_weights.collection = collection
+        # The display category is shared by instances. The appended source
+        # holds this instance's emitters and their authored force fields.
+        item.effector_weights.collection = source
         if identifier != "oxal:spores":
             driver(item, "particle_size", f"v*{item.particle_size!r}", root, "粒子大小")
         driver(item, "lifetime", f"v*{item.lifetime!r}", root, "寿命倍率")

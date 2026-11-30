@@ -142,6 +142,43 @@ def mesh_signature(mesh):
     return digest.hexdigest()
 
 
+def fit_baby_zombie_villager_shoulders(transaction, key, objects):
+    """Separate the sleeves from the head's side planes in a raised-arm pose."""
+    if key != "baby_zombie_villager":
+        return
+    for obj in objects:
+        if obj.get("oxal_humanoid_part") not in {"base/left_arm", "base/right_arm"}:
+            continue
+        mesh = obj.data
+        if obj not in transaction.owned or not isinstance(mesh, bpy.types.Mesh) or mesh.shape_keys:
+            raise ValueError("幼年僵尸村民的袖子网格不符合导入契约")
+
+        x_min = min(v.co.x for v in mesh.vertices)
+        x_max = max(v.co.x for v in mesh.vertices)
+        z_min = min(v.co.z for v in mesh.vertices)
+        z_max = max(v.co.z for v in mesh.vertices)
+        width = x_max - x_min
+        half_height = (z_max - z_min) / 2
+        if width <= 0.002 or half_height <= 0:
+            raise ValueError("幼年僵尸村民的袖子尺寸不符合导入契约")
+
+        if mesh not in transaction.owned or mesh.users > 1:
+            mesh = mesh.copy()
+            transaction.track(mesh)
+            obj.data = mesh
+        x_center = (x_min + x_max) / 2
+        elbow = z_max - half_height
+        # Take 0.001 off each side at the shoulder, fading to zero above
+        # the elbow. The authored X center, lower arm and UVs stay in place.
+        for vertex in mesh.vertices:
+            if vertex.co.z > elbow:
+                taper = (vertex.co.z - elbow) / half_height
+                weight = taper * taper * (3 - 2 * taper)
+                vertex.co.x -= (vertex.co.x - x_center) * (0.002 / width) * weight
+        mesh.update()
+        obj["blockloom_mesh_signature"] = mesh_signature(mesh)
+
+
 def _preflight(scene, root, outgoing):
     objects = {o for group in outgoing for o in group.objects}
     if any(
@@ -241,6 +278,7 @@ def _append(transaction, root, key, token, *, verify_owner=True):
     # Custom bone shapes belong to the discarded template rig. Their existing instance counterparts
     # stay intact; only this append's proven native IDs can be retired.
     transaction.remove(dependencies)
+    fit_baby_zombie_villager_shoulders(transaction, key, members)
     name_component(group)
     return group
 

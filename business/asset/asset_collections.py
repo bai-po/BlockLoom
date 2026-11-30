@@ -15,6 +15,8 @@ from ...core.runtime import ensure_mutation_allowed
 REFERENCE = "oxal_mc_studio_asset_library_collection"
 MARK = "oxal_mc_studio_asset_library_collection_schema"
 SCENE = "oxal_mc_studio_asset_library_scene"
+_GROUP = "blockloom_library_group"
+_GROUP_REVISION = "blockloom_library_group_revision"
 
 
 def current(scene):
@@ -77,17 +79,75 @@ _PARTICLE_CATEGORY_LABELS = (
     ("physics", "物理"),
     ("environment", "环境"),
 )
+_PARTICLE_GROUPS = {"原生粒子发生器", "粒子特效", *(label for _, label in _PARTICLE_CATEGORY_LABELS)}
+
+
+def _legacy_particle_references(collection):
+    from ...util.ownership import owns
+    from .asset_v14_particles import requires_rig
+    from .assets import IDENTIFIER, root_of
+
+    local_users = {}
+    for emitter in collection.objects:
+        if not emitter.particle_systems:
+            continue
+        root = root_of(emitter)
+        if (root is None or collection.objects.get(root.name) != root
+                or not owns(root, emitter) or emitter.users_scene != root.users_scene):
+            continue
+        identifier = root.get(IDENTIFIER)
+        if not isinstance(identifier, str) or not requires_rig(identifier):
+            continue
+        for system in emitter.particle_systems:
+            item = system.settings
+            if item is None:
+                continue
+            weights = item.effector_weights
+            if weights is not None and weights.collection == collection and owns(root, item):
+                local_users.setdefault(item, set()).update((root, emitter))
+    if not local_users:
+        return 0
+    # Versions can store multiple references on the owning root. Check the
+    # actual IDs using each setting before allowing its effector reference.
+    users = bpy.data.user_map(subset=tuple(local_users))
+    return sum(users[item] == expected for item, expected in local_users.items())
+
+
+def _is_local_group(collection):
+    if collection.library or collection.override_library:
+        return False
+    # A fake user keeps the data-block on disk. It is not a second live use.
+    expected = 1 + int(collection.use_fake_user)
+    if collection.users == expected:
+        return True
+    # A96 also counted its own emitters' effector references as Collection users.
+    # Account for those exact links without changing the saved particle settings.
+    label = collection.get(_GROUP)
+    return (isinstance(label, str) and label in _PARTICLE_GROUPS
+            and collection.users == expected + _legacy_particle_references(collection))
+
+
+def _group_revision(collection):
+    revision = collection.get(_GROUP_REVISION, 0)
+    return revision if isinstance(revision, int) else 0
 
 
 def subgroup(parent, label, color, on_rollback):
-    matches = [c for c in parent.children if c.get("blockloom_library_group") == label]
-    if len(matches) > 1 or (matches and (matches[0].library or matches[0].users != 1)):
-        raise ValueError("资产分类合集被共享或重复：" + label)
-    if matches:
-        return matches[0]
+    matches = [child for child in parent.children if child.get(_GROUP) == label]
+    local = [child for child in matches if _is_local_group(child)]
+    if local:
+        newest = max(map(_group_revision, local))
+        destinations = [child for child in local if _group_revision(child) == newest]
+        if len(destinations) == 1:
+            return destinations[0]
+
+    # A copied or externally used category keeps its links and contents.
+    # Give the safe destination priority on the next import, even after rename.
     collection = bpy.data.collections.new(label)
     on_rollback(lambda: bpy.data.collections.remove(collection))
-    collection["blockloom_library_group"] = label
+    collection[_GROUP] = label
+    if matches:
+        collection[_GROUP_REVISION] = max(map(_group_revision, matches)) + 1
     collection.color_tag = color
     parent.children.link(collection)
     return collection
@@ -119,12 +179,7 @@ def is_library_group(scene, collection):
     """Return True if `collection` is a verified shared category folder under `资产库`."""
     if not isinstance(collection, bpy.types.Collection):
         return False
-    if (
-        not collection.get("blockloom_library_group")
-        or collection.library
-        or collection.override_library
-        or collection.users != 1
-    ):
+    if not collection.get(_GROUP) or not _is_local_group(collection):
         return False
     library = current(scene)
     if library is None:
@@ -146,12 +201,12 @@ def creature_parent(scene, root):
     library = current(scene)
     if library:
         for group in library.children:
-            if group.get("blockloom_library_group") != "生物" or group.users != 1:
+            if group.get(_GROUP) != "生物" or not _is_local_group(group):
                 continue
             if group.children.get(root.name) == root and not any(_references(v, root) for v in group.values()):
                 return group
             for folder in group.children:
-                if (folder.get("blockloom_library_group") and folder.users == 1
+                if (folder.get(_GROUP) and _is_local_group(folder)
                         and folder.children.get(root.name) == root
                         and not any(_references(v, root) for v in folder.values())):
                     return folder
