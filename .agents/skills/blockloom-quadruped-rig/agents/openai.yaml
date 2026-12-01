@@ -1,0 +1,4 @@
+interface:
+  display_name: "BlockLoom 四足生物规范"
+  short_description: "四足绑定与共同动作数据契约，保留物种外观并核对跨体型动作兼容"
+  default_prompt: "使用 $blockloom-quadruped-rig 核对四足绑定、物种适配与同一份动作数据的兼容验收。"

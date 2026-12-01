@@ -196,18 +196,26 @@ def _old_cache(root,scene):
     return obj
 
 
-def _clone_groups(transaction,tree,memo):
+def _clone_groups(transaction,tree,memo,live_color):
     for node in tree.nodes:
         if node.type!="GROUP" or node.node_tree is None:continue
         old=node.node_tree
+        if old == live_color:
+            continue
         if old not in memo:
-            memo[old]=transaction.track(old.copy());_clone_groups(transaction,memo[old],memo)
+            memo[old]=transaction.track(old.copy());_clone_groups(transaction,memo[old],memo,live_color)
         node.node_tree=memo[old]
 
 
 def _material(transaction,root,source):
+    from .asset_particle_color import COLOR_GROUP, color_socket
     from .assets import _private_material
-    result=_private_material(transaction,source);memo={source.node_tree:result.node_tree};_clone_groups(transaction,result.node_tree,memo)
+
+    # The color is an instance-wide shader input and stays editable while the
+    # baked geometry replaces per-particle data with mesh attributes.
+    live_color = root.get(COLOR_GROUP) if color_socket(root) is not None else None
+    result=_private_material(transaction,source);memo={source.node_tree:result.node_tree}
+    _clone_groups(transaction,result.node_tree,memo,live_color)
     for tree in memo.values():
         for curve in getattr(tree.animation_data,"drivers",()):
             for variable in curve.driver.variables:

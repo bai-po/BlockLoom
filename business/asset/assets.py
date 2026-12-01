@@ -830,6 +830,9 @@ def import_asset(scene, options):
         if destination == "DISPLAY":
             bind_display(scene, root, options, transaction=transaction)
         _intrinsic_glint(transaction, root)
+        from .asset_particle_color import prepare as prepare_particle_sources
+
+        prepare_particle_sources(transaction, collection, root)
         root.update_tag()
         _stamp(transaction, root)
         if bpy.context.mode == "OBJECT":

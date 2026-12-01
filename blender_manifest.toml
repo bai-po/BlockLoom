@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "oxal_mc_studio"
-version = "0.1.44-beta.97"
+version = "0.1.44-beta.99"
 name = "BlockLoom"
 tagline = "Minecraft skies, characters and assets"
 maintainer = "OXAL Team"

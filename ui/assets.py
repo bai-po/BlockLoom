@@ -853,6 +853,21 @@ def _draw_firework_controls(layout, root):
         _action(layout, "进入原生控件姿态模式", "POSE_CONTROLS", "POSE_HLT")
 
 
+def _draw_particle_sources(layout, root):
+    from ..business.asset.asset_particle_color import (
+        COLOR_NAME,
+        color_socket,
+        source_collection,
+    )
+
+    collection = source_collection(root)
+    if collection is not None:
+        layout.prop(collection, "hide_viewport", text="显示粒子源", invert_checkbox=True)
+    socket = color_socket(root)
+    if socket is not None:
+        layout.prop(socket, "default_value", text=COLOR_NAME)
+
+
 def draw(layout, context):
     state = getattr(context.window_manager, STATE_PROPERTY)
     layout.enabled = mutation_allowed()
@@ -962,6 +977,7 @@ def draw(layout, context):
             editor.prop(state, "shape_choice")
         if active is not None and not particle_active:
             library.label(text="当前实例：" + active.name)
+            _draw_particle_sources(library, active)
             if active.get(asset_mining.OVERLAY):
                 library.label(text="透明叠加层 · 在材质预览或渲染模式查看", icon="INFO")
             _action(library,"移除所选资产实例","REMOVE","TRASH")
@@ -1146,10 +1162,12 @@ def draw(layout, context):
             (particle_active and active.get("blockloom_firework_schema")) or (firework_item and library is None)
         ):
             particles.label(text=active.name)
+            _draw_particle_sources(particles, active)
             _action(particles, "移除所选实例", "REMOVE", "TRASH")
             _draw_firework_controls(particles, active)
         elif active is not None and particle_active:
             particles.label(text=active.name)
+            _draw_particle_sources(particles, active)
             _action(particles, "移除所选粒子实例", "REMOVE", "TRASH")
             _draw_camera_facing(particles, active)
             rails = {spec["name"]: spec["bone"] for spec in json.loads(active.get("骨骼控件", "[]"))}

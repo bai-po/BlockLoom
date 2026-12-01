@@ -69,17 +69,11 @@ def library_parent(scene, on_rollback):
     return parent
 
 
-_PARTICLE_CATEGORY_LABELS = (
-    ("weather", "天气"),
-    ("equipment", "装备效果"),
-    ("basic", "基础"),
-    ("water", "水体"),
-    ("magic", "魔法与药水"),
-    ("combat", "战斗"),
-    ("physics", "物理"),
-    ("environment", "环境"),
-)
-_PARTICLE_GROUPS = {"原生粒子发生器", "粒子特效", *(label for _, label in _PARTICLE_CATEGORY_LABELS)}
+# Saved A96 emitter folders may still be referenced by their own settings.
+_PARTICLE_GROUPS = {
+    "原生粒子发生器", "粒子特效", "天气", "装备效果", "基础", "水体",
+    "魔法与药水", "战斗", "物理", "环境",
+}
 
 
 def _legacy_particle_references(collection):
@@ -154,7 +148,7 @@ def subgroup(parent, label, color, on_rollback):
 
 
 def category_collection(scene, *, identifier="", categories=(), image_kind=None, on_rollback):
-    """Resolve the library destination for a block, particle, or image asset."""
+    """Resolve the library destination; asset categories only filter the catalog."""
     ensure_mutation_allowed()
     library = library_parent(scene, on_rollback)
     if image_kind is not None:
@@ -162,16 +156,7 @@ def category_collection(scene, *, identifier="", categories=(), image_kind=None,
         label = "图片方块" if image_kind == "BLOCK" else "图片物品"
         return subgroup(group, label, "COLOR_03", on_rollback)
     if identifier.startswith("oxal:"):
-        group = subgroup(library, "粒子资产", "COLOR_06", on_rollback)
-        cat_set = set(categories)
-        label = next((title for cid, title in _PARTICLE_CATEGORY_LABELS if cid in cat_set), None)
-        if label is None:
-            label = (
-                "原生粒子发生器"
-                if identifier.startswith(("oxal:v14_", "oxal:java_")) or identifier == "oxal:spores"
-                else "粒子特效"
-            )
-        return subgroup(group, label, "COLOR_06", on_rollback)
+        return subgroup(library, "粒子资产", "COLOR_06", on_rollback)
     return subgroup(library, "方块物品", "COLOR_04", on_rollback)
 
 
