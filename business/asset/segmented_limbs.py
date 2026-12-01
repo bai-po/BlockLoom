@@ -8,7 +8,14 @@ import bpy
 from mathutils import Matrix
 
 from ...util.geometry_nodes import get_input, set_input
-from ...util.ownership import REGISTRY, owned_ids, prune_owned, seal_owned
+from ...util.ownership import (
+    REGISTRY,
+    owned_ids,
+    prune_owned,
+    require_no_external_users,
+    require_owned,
+    seal_owned,
+)
 from ...util.resources import AppendTransaction, resolve_view_layer
 from .creature_limb_styles import _cage_role, _joint_frame, _role
 from .limb_styles import STYLE
@@ -19,6 +26,7 @@ ARMOR_REST = "分段方块 · 盔甲加厚后归位"
 _OLD_CAPTURE = "方块肢体 · 记录静置位置"
 _ASSETS = Path(__file__).resolve().parents[2] / "asset/creature"
 _CAP_REVISION = "blockloom_cap_revision"
+_SOURCE_NORMAL = "blockloom_segment_source_normal"
 SEG_MARK = "blockloom_segmented_mesh"
 SEG_OFFICIAL = "blockloom_segmented_official"
 _LEGACY_BACKUP = "blockloom_continuous_backup"
@@ -250,7 +258,68 @@ def _load_temp_capture():
     return tree
 
 
-def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, track):
+def _preserve_skin_winding(tree):
+    """Keep the authored skin surface winding while leaving cut caps outward."""
+    nodes, links = tree.nodes, tree.links
+    entry = next(node for node in nodes if node.type == "GROUP_INPUT")
+    output = next(node for node in nodes if node.type == "GROUP_OUTPUT" and node.is_active_output)
+    geometry = entry.outputs[0]
+    consumers = [link.to_socket for link in geometry.links]
+    normal = nodes.new("GeometryNodeInputNormal")
+    remember = nodes.new("GeometryNodeStoreNamedAttribute")
+    remember.domain = "FACE"
+    remember.data_type = "FLOAT_VECTOR"
+    remember.inputs["Name"].default_value = _SOURCE_NORMAL
+    links.new(geometry, remember.inputs["Geometry"])
+    links.new(normal.outputs["Normal"], remember.inputs["Value"])
+    for consumer in consumers:
+        links.new(remember.outputs["Geometry"], consumer)
+
+    source = nodes.new("GeometryNodeInputNamedAttribute")
+    source.data_type = "FLOAT_VECTOR"
+    source.inputs["Name"].default_value = _SOURCE_NORMAL
+    direction = nodes.new("ShaderNodeVectorMath")
+    direction.operation = "DOT_PRODUCT"
+    links.new(source.outputs["Attribute"], direction.inputs[0])
+    links.new(normal.outputs["Normal"], direction.inputs[1])
+    reversed_face = nodes.new("ShaderNodeMath")
+    reversed_face.operation = "LESS_THAN"
+    reversed_face.inputs[1].default_value = -0.5
+    links.new(direction.outputs["Value"], reversed_face.inputs[0])
+
+    cap = nodes.new("GeometryNodeInputNamedAttribute")
+    cap.data_type = "BOOLEAN"
+    cap.inputs["Name"].default_value = "blockloom_joint_cap"
+    surface = nodes.new("GeometryNodeSwitch")
+    surface.input_type = "BOOLEAN"
+    links.new(cap.outputs["Attribute"], surface.inputs["Switch"])
+    links.new(reversed_face.outputs[0], surface.inputs["False"])
+    flip = nodes.new("GeometryNodeFlipFaces")
+    links.new(surface.outputs[0], flip.inputs["Selection"])
+    links.new(output.inputs[0].links[0].from_socket, flip.inputs["Mesh"])
+    clear = nodes.new("GeometryNodeRemoveAttribute")
+    clear.inputs["Name"].default_value = _SOURCE_NORMAL
+    links.new(flip.outputs["Mesh"], clear.inputs["Geometry"])
+    links.new(clear.outputs["Geometry"], output.inputs[0])
+
+
+def _separate_flat_skin_shell(rig, obj, mesh, side, limb):
+    """Keep adjacent skin shells at distinct depths without changing the silhouette width."""
+    if not mesh.vertices:
+        return
+    to_rig = rig.matrix_world.inverted_safe() @ obj.matrix_world
+    to_mesh = to_rig.inverted_safe()
+    points = [to_rig @ vertex.co for vertex in mesh.vertices]
+    center = (min(point.y for point in points) + max(point.y for point in points)) * 0.5
+    leg_scale = {"L": 0.998, "R": 0.9975}
+    scale = 0.999 if limb == "arm" else leg_scale[side]
+    for vertex, point in zip(mesh.vertices, points, strict=True):
+        point.y = center + scale * (point.y - center)
+        vertex.co = to_mesh @ point
+    mesh.update()
+
+
+def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, track, layer_plan, *, skin=False):
     """Bake one limb object into a static rigid 2-bone (or 1-bone official) ARMATURE mesh."""
     if _is_part_official_leg(obj, limb):
         # Human L腿-官方 / R腿-官方 and 37 part-based creatures' 官方腿 are already single rigid 1-bone blocks.
@@ -264,6 +333,10 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
         return None
 
     old_mesh = obj.data
+    from ..human.human_layer_resolution import (
+        append_segment_cells,
+        install_segment_adapter,
+    )
     new_mesh = None
     up_ids: list[int] = []
     lo_ids: list[int] = []
@@ -331,6 +404,7 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
             bpy.data.objects.remove(ref)
 
         up_attr = new_mesh.attributes.get("blockloom_segment_upper")
+        to_ref = (rig.matrix_world @ frame).inverted_safe() @ obj.matrix_world
         if up_attr is not None and len(up_attr.data) == len(new_mesh.vertices):
             for idx, item in enumerate(up_attr.data):
                 if item.value:
@@ -339,7 +413,6 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
                     lo_ids.append(idx)
         else:
             # Fallback: classify by height relative to rest joint plane.
-            to_ref = (rig.matrix_world @ frame).inverted_safe() @ obj.matrix_world
             for idx, v in enumerate(new_mesh.vertices):
                 if (to_ref @ v.co).z >= 0.0:
                     up_ids.append(idx)
@@ -348,6 +421,14 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
         for attr_name in ("blockloom_segment_position", "blockloom_segment_upper", "blockloom_joint_cap"):
             if attr := new_mesh.attributes.get(attr_name):
                 new_mesh.attributes.remove(attr)
+        if layer_plan is not None:
+            try:
+                if skin:
+                    _separate_flat_skin_shell(rig, obj, new_mesh, side, limb)
+                up_ids, lo_ids = append_segment_cells(obj, new_mesh, to_ref, up_ids, lo_ids, layer_plan[2])
+            except Exception:
+                bpy.data.meshes.remove(new_mesh)
+                raise
 
     # Copy ownership metadata onto the newly baked static mesh.
     for meta_key in ("oxal_mc_studio_owner", "oxal_mc_studio_source_name"):
@@ -379,6 +460,9 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
         vg_lo = obj.vertex_groups.new(name=lo_bone)
         if lo_ids:
             vg_lo.add(lo_ids, 1.0, "REPLACE")
+
+    if layer_plan is not None:
+        install_segment_adapter(root, obj, layer_plan[0], track, layer_plan[1])
 
     arm = obj.modifiers.new("骨架", "ARMATURE")
     arm.object = rig
@@ -415,7 +499,12 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
 
 def _convert_objects(scene, root, rig, objects, track):
     """Convert all eligible limb objects in `objects` to static rigid segmented meshes."""
+    from ..human.human_armor import part_of
+    from ..human.human_layer_resolution import segment_source
+    from ..human.human_source import is_skin_material
+
     targets = []
+    human = root and root.get("oxal_human_controls")
     has_native_official = "blockloom_official" in rig and not (root and root.get("blockloom_parts_version"))
     native_official = bool(rig.get("blockloom_official")) if has_native_official else False
     for obj in objects:
@@ -428,24 +517,30 @@ def _convert_objects(scene, root, rig, objects, track):
         is_off = _is_part_official_leg(obj, limb) or (limb == "leg" and native_official)
         if obj.get(SEG_MARK) and bool(obj.get(SEG_OFFICIAL)) == bool(is_off):
             continue
-        targets.append((obj, side, limb, is_off))
+        plan = segment_source(root, obj) if human and not is_off else None
+        skin = (human and not is_off and part_of(obj) is None and obj.material_slots
+                and all(slot.material and is_skin_material(slot.material) for slot in obj.material_slots))
+        targets.append((obj, side, limb, is_off, plan, bool(skin)))
 
     if not targets:
         _prune_unused_limb_lattices(root)
         return
 
     layer = resolve_view_layer(scene, require_active=True)
-    need_capture = any(not is_off for _, _, _, is_off in targets)
-    capture_tree = _load_temp_capture() if need_capture else None
+    capture_trees = {}
     prev_pose = rig.data.pose_position
     rig.data.pose_position = "REST"
     try:
         layer.update()
-        for obj, side, limb, is_off in targets:
-            _bake_one_limb(scene, root, rig, obj, side, limb, is_off, capture_tree, track)
+        for obj, side, limb, is_off, plan, skin in targets:
+            if not is_off and skin not in capture_trees:
+                capture_trees[skin] = tree = _load_temp_capture()
+                if skin:
+                    _preserve_skin_winding(tree)
+            _bake_one_limb(scene, root, rig, obj, side, limb, is_off, capture_trees.get(skin), track, plan, skin=skin)
     finally:
         rig.data.pose_position = prev_pose
-        if capture_tree is not None:
+        for capture_tree in capture_trees.values():
             bpy.data.node_groups.remove(capture_tree)
         layer.update()
 
@@ -483,7 +578,8 @@ def _restore_human_continuous(scene, root, rig):
         restore_features,
         source_identity,
     )
-    from ..human.human_layer_resolution import image_for
+    from ..human.human_layer_resolution import _record as layer_record
+    from ..human.human_layer_resolution import image_for, segment_source
     from ..human.human_layer_resolution import prepare as prepare_layer_resolution
     from ..human.human_outline import refresh as refresh_outline
     from ..human.human_parts import (
@@ -501,6 +597,16 @@ def _restore_human_continuous(scene, root, rig):
     segmented_objs = [o for o in root.all_objects if o.type == "MESH" and o.get(SEG_MARK)]
     if not segmented_objs:
         return
+    require_owned(root, (*segmented_objs, *(obj.data for obj in segmented_objs)))
+    require_no_external_users(scene, root, segmented_objs)
+    for obj in segmented_objs:
+        animation = obj.animation_data
+        if ((animation and (animation.action or animation.nla_tracks))
+                or obj.data.shape_keys or obj.data.animation_data):
+            raise ValueError("分段部件含独立对象或网格动画，未替换：" + obj.name)
+        record = layer_record(obj)
+        if record and record.get("segment"):
+            segment_source(root, obj)
 
     controller = parameter_owner(root)
     arm_mode = int(controller.get(key("arm_mode"), 0))
@@ -950,7 +1056,12 @@ def apply_human_style(scene, root, rig, style: int):
     if style == 2:
         rig[STYLE] = 2
         created = []
-        _convert_objects(scene, root, rig, tuple(root.all_objects), created.append)
+        try:
+            _convert_objects(scene, root, rig, tuple(root.all_objects), created.append)
+        except Exception:
+            rig[STYLE] = prev
+            rig.update_tag()
+            raise
         if created:
             seal_owned(root, created, scene=scene)
         rig.update_tag()
@@ -958,7 +1069,12 @@ def apply_human_style(scene, root, rig, style: int):
 
     rig[STYLE] = style
     if prev == 2 or any(o.type == "MESH" and o.get(SEG_MARK) for o in root.all_objects):
-        _restore_human_continuous(scene, root, rig)
+        try:
+            _restore_human_continuous(scene, root, rig)
+        except Exception:
+            rig[STYLE] = prev
+            rig.update_tag()
+            raise
     else:
         created = ensure_limb_styles(rig, objects=root.all_objects)
         if created:

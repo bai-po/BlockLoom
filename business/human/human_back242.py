@@ -32,7 +32,7 @@ COLLECTIONS = {1: "OXAL_BACK_2_4_2_ELYTRA", 2: "OXAL_BACK_2_4_2_CAPE"}
 def current(root):
     from .human_source import model_version
 
-    return model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15"}
+    return model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16"}
 
 
 def members(root):
@@ -50,16 +50,22 @@ def members(root):
 def prune_initial(root, rig, transaction):
     """Retire source-proven back dependencies before the body is published."""
     from . import human_back as back
-    from .human_parts import _back_widgets, _bone_path, _drop_wings, _name
+    from .human import _matches
+    from .human_parts import _back_widgets, _bone_path, _drop_wings
 
     schema = json.loads(rig.get("Human241_CapeControls", "{}"))
     if schema.get("schema") != 3 or not schema.get("single_only"):
         raise ValueError("2.4.2披风原生来源契约不匹配")
     names = (*back.MODE_BONES, *CAPE_BONES, *back.WING_BONES)
-    unwanted = {obj for obj in tuple(root.all_objects) if _name(obj) in {*back.MODE_OBJECT.values(), *HELPERS}}
+    objects = set(root.all_objects)
+    source_names = (*back.MODE_OBJECT.values(), *HELPERS)
+    unwanted = {obj for obj in objects if any(_matches(obj, name) for name in source_names)}
     unwanted.update(_back_widgets(rig, names))
     if not unwanted <= transaction.owned:
         raise ValueError("背饰初始清理缺少追加来源证明")
+    if any(obj.parent == rig and obj.parent_type == "BONE" and obj.parent_bone in names
+           for obj in objects - unwanted):
+        raise ValueError("发现未登记的背饰父骨引用，未移除背饰骨骼")
     for owner in (rig, rig.data):
         if owner.animation_data:
             for curve in tuple(owner.animation_data.drivers):

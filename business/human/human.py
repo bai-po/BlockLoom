@@ -298,7 +298,7 @@ def _private_materials(root: Any, transaction: AppendTransaction) -> None:
 
 def prepare_skin_shader_repair(transaction, root):
     """Migrate the selected Beta instance without replacing its skin material."""
-    if model_version(root) not in {"2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15"}:
+    if model_version(root) not in {"2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16"}:
         return
     from .human_skin_shader import compact_lid_group, lid_group, validate_lid_faces
 

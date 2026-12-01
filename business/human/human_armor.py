@@ -99,7 +99,7 @@ def leg_plate_bone(obj):
 
 
 def model_uses_leg_plates(root):
-    return model_version(root) in {"2.4.14", "2.4.15"}
+    return model_version(root) in {"2.4.14", "2.4.15", "2.4.16"}
 
 
 def bind_legacy_leg_plate(obj, rig):

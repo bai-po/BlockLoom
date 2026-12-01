@@ -21,7 +21,7 @@ _NUMERIC = {
     "ShaderNodeMath", "ShaderNodeVectorMath", "ShaderNodeMix", "ShaderNodeMixRGB",
     "ShaderNodeSeparateXYZ", "ShaderNodeCombineXYZ", "ShaderNodeSeparateRGB", "ShaderNodeCombineRGB",
     "ShaderNodeSeparateColor", "ShaderNodeCombineColor", "ShaderNodeRGBToBW", "ShaderNodeMapRange",
-    "ShaderNodeMapping", "ShaderNodeVectorTransform", "ShaderNodeTexCoord", "ShaderNodeUVMap",
+    "ShaderNodeMapping", "ShaderNodeVectorRotate", "ShaderNodeVectorTransform", "ShaderNodeTexCoord", "ShaderNodeUVMap",
     "ShaderNodeTexImage", "ShaderNodeAttribute", "ShaderNodeVertexColor", "ShaderNodeNewGeometry",
     "ShaderNodeLightPath", "ShaderNodeLayerWeight", "ShaderNodeFresnel", "ShaderNodeInvert",
     "ShaderNodeClamp", "ShaderNodeGamma", "ShaderNodeHueSaturation", "ShaderNodeValToRGB",

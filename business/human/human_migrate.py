@@ -39,13 +39,19 @@ def _local(owner):
         raise ValueError('请先将旧人模完整本地化，再执行迁移')
 
 
+def supports_beta_source(version):
+    return version != CURRENT and version in _BETA_SOURCES
+
+
 def _beta_source(scene, root, rig):
     """Prove an old Beta through actual registry/main-rig references, not names."""
     from .human import resolve_human, rig_of
     from .human_source import model_version
 
     version = model_version(root)
-    if version not in _BETA_SOURCES or version == CURRENT:
+    if version == CURRENT:
+        raise ValueError('所选人模已是当前版本，无需迁移')
+    if not supports_beta_source(version):
         raise ValueError('仅支持已知旧版 Beta 人模迁移，当前或未知版本不可自迁移')
     if resolve_human(scene, str(root.get(INSTANCE, ''))) != root or rig_of(root) != rig:
         raise ValueError('旧 Beta 实例或主骨架的实际归属不匹配')

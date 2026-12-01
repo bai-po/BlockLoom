@@ -1,6 +1,6 @@
 [project]
 name = "oxal-mc-studio"
-version = "0.1.44b99"
+version = "0.1.45b0"
 description = "BlockLoom Minecraft tools for Blender 4.5 through 5.3"
 requires-python = ">=3.11,<3.12"
 dependencies = []

@@ -615,7 +615,7 @@ def draw(layout: Any, context: Any) -> None:
                 _button(outline, "启用人模描边", "outline_prepare", "MOD_SOLIDIFY")
         back = ui.section(functions, "back_open", "OUTLINER_OB_ARMATURE")
         if back is not None and root:
-            current = model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15"}
+            current = model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16"}
             back.label(text="背饰模式（切换时增删专属部件）")
             row = back.row(align=True)
             for value, label in enumerate(("关闭", "鞘翅", "披风") if current else ("关闭", "鞘翅", "单段", "五段")):

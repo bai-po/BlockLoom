@@ -110,7 +110,7 @@ def runtime_files(source: Path, *, include_untracked=(), file_list=None) -> list
 def validate_source(source: Path) -> str:
     info = assignments(source / "__init__.py")["bl_info"]
     major, minor, patch, revision = info["version"]
-    if type(revision) is not int or revision < 1:
+    if type(revision) is not int or revision < 0:
         raise ValueError("Invalid add-on revision")
     version = f"{major}.{minor}.{patch}"
     identity = assignments(source / "util/identity.py")

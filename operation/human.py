@@ -70,9 +70,24 @@ class OXALMCSTUDIO_OT_human_migrate(Operator):
 
     @classmethod
     def poll(cls, context: Any) -> bool:
-        return (context.scene is not None and context.mode == "OBJECT"
-                and mutation_allowed() and not human.commands.busy(context.scene.session_uid)
-                and not human.endpoint.busy(context.scene.session_uid))
+        from ..business.human.human_migrate import supports_beta_source
+        from ..business.human.human_source import CURRENT, model_version
+
+        if (context.scene is None or context.mode != "OBJECT" or not mutation_allowed()
+                or human.commands.busy(context.scene.session_uid) or human.endpoint.busy(context.scene.session_uid)):
+            return False
+        state = context.window_manager.oxal_mc_studio_human_ui
+        try:
+            root, legacy = instances.current_human(context, state)
+            if root is not None:
+                version = model_version(root)
+                if not supports_beta_source(version):
+                    cls.poll_message_set("所选人模已是当前版本" if version == CURRENT else "此 Beta 版本不支持迁移")
+                    return False
+            return root is not None or legacy is not None or context.object is not None
+        except ValueError as exc:
+            cls.poll_message_set(str(exc))
+            return False
 
     def invoke(self, context: Any, event: Any) -> "set[OperatorReturnItems]":
         try:

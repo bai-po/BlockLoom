@@ -12,11 +12,14 @@ import math
 from functools import lru_cache
 from typing import Any, cast
 
+import bmesh
 import bpy
+from mathutils import Vector
 
 from ...core.runtime import ensure_mutation_allowed
 from ...util import drivers
 from ...util.animation import action_fcurves
+from ...util.geometry_nodes import input_path
 from ...util.ownership import require_owned
 from .human_source import layer_declaration, profile
 from .human_state import SOURCE_NAME
@@ -26,6 +29,8 @@ MARK = "oxal_mc_studio_human_layer_resolution_schema"
 ATTR = "oxal_layer_resolution_"
 SELECT = ATTR + "cell"
 CORNER = ATTR + "corner"
+_SEGMENT_CELL = ATTR + "segment_cell"
+_SEGMENT_UPPER = ATTR + "segment_upper"
 
 # Blender defines these native enums dynamically. Keep them in the authored
 # 4.5-5.2 source/adapter contract while excluding add-on RNA extensions.
@@ -137,13 +142,18 @@ def _record(obj) -> dict[str, Any] | None:
     return cast(dict[str, Any], snapshot(value))
 
 
-def _own_curves(root, obj, modifier):
+def _own_curves(root, obj, modifier, *, segment_input=None):
     from .human import parameter_owner
     controls = parameter_owner(root)
-    prefix = modifier.path_from_id() + "."
+    prefix = modifier.path_from_id()
     captured = drivers.capture(obj)
-    captured["curves"] = [curve for curve in captured["curves"] if curve["path"].startswith(prefix)]
+    scopes = (prefix + ".",) if segment_input is None else (prefix + ".", prefix + "[")
+    captured["curves"] = [curve for curve in captured["curves"] if curve["path"].startswith(scopes)]
+    current_input_path = input_path(modifier, segment_input) if segment_input is not None else None
     for curve in captured["curves"]:
+        if segment_input is not None and curve["path"] == current_input_path:
+            identifier = bpy.utils.escape_identifier(segment_input)
+            curve["path"] = f'{prefix}["{identifier}"]'
         for variable in curve["variables"]:
             for target in variable["targets"]:
                 if target.get("id") != controls:
@@ -183,6 +193,14 @@ def _tree_contract(tree, *, legacy45=False):
                   if hasattr(socket, "default_value")]
         if legacy45:
             scalar, values = outline_compat.node_record(node, scalar, values, animated)
+            if (bpy.app.version[:2] in {(5, 2), (5, 3)} and node.bl_idname == "FunctionNodeBooleanMath"
+                    and node.operation == "NOT" and len(node.inputs) == len(node.outputs) == 1
+                    and all(socket.identifier == "Boolean" and socket.bl_idname == "NodeSocketBool"
+                            for socket in (*node.inputs, *node.outputs))):
+                # The 4.5 NOT node retained an inactive second input. Project
+                # its authored default only when matching a saved old digest.
+                values = [(index + (index > 0), value) for index, value in values]
+                values.insert(1, (1, False))
         nodes.append((node.name, node.bl_idname, scalar, values))
     def identifier(node, socket, output):
         return outline_compat.socket_identifier(node, socket.identifier, output=output) if legacy45 else socket.identifier
@@ -196,10 +214,11 @@ def _tree_contract_matches(tree, expected):
 
 
 def _validate(root, obj, source, row, proof):
-    expected = profile(root).layer_tree_contract or row.get("source_tree_contract")
+    record = _record(obj)
+    expected = ((record or {}).get("extrusion") or profile(root).layer_tree_contract
+                or row.get("source_tree_contract"))
     if expected and not _tree_contract_matches(source.node_group, expected):
         raise ValueError("人模原生二层节点已被修改，未覆盖：" + obj.name)
-    record = _record(obj)
     if record is None:
         if any(mod.type == "NODES" and mod.node_group and mod.node_group.get(MARK) for mod in obj.modifiers):
             raise ValueError("二层分辨率登记缺失，未接管修改器")
@@ -218,6 +237,12 @@ def _validate(root, obj, source, row, proof):
     _require(root, (modifier.node_group, obj.data), proof)
     if tree.animation_data or not _tree_contract_matches(tree, record.get("tree_contract")):
         raise ValueError("二层分辨率节点含用户修改，未覆盖")
+    if record.get("segment"):
+        if (not modifier.show_viewport or not modifier.show_render
+                or fingerprint(obj) != record.get("fingerprint")
+                or _own_curves(root, obj, modifier, segment_input=record["input"]) != record.get("drivers")):
+            raise ValueError("人模分段二层网格或驱动含用户修改，未覆盖")
+        return modifier
     attributes = dict(record.get("attributes", {}).items())
     if any(name not in obj.data.attributes or _digest(_attribute(obj.data.attributes[name])) != signature
            for name, signature in attributes.items()):
@@ -322,6 +347,168 @@ def _graph(transaction, obj):
     return tree
 
 
+def _clip_cell(corners, half):
+    result = []
+    previous = corners[-1]
+    for corner in corners:
+        distance = half * corner[2]
+        before = half * previous[2]
+        if distance * before < 0:
+            factor = before / (before - distance)
+            result.append((previous[0].lerp(corner[0], factor),
+                           [a.lerp(b, factor) for a, b in zip(previous[1], corner[1], strict=True)],
+                           0.0))
+        if distance >= 0:
+            result.append(corner)
+        previous = corner
+    return result
+
+
+def segment_source(root, obj):
+    """Check the precise undeformed mesh and native second-layer graph before a bake."""
+    source = _source(obj)
+    if source is None:
+        return None
+    declared = declarations(root)
+    label = str(obj.get(SOURCE_NAME, obj.name))
+    while label not in declared:
+        prefix, dot, suffix = label.rpartition(".")
+        if not dot or not suffix.isdigit():
+            raise ValueError("人模分段二层网格来源不受支持：" + obj.name)
+        label = prefix
+    require_owned(root, (obj, obj.data, source.node_group))
+    adapter = _validate(root, obj, source, declared[label], set())
+    if obj.data.shape_keys or obj.data.animation_data or source.node_group.animation_data:
+        raise ValueError("人模分段二层网格或节点含独立动画，未覆盖：" + obj.name)
+    if any(modifier != adapter for modifier in tuple(obj.modifiers)[:list(obj.modifiers).index(source)]):
+        raise ValueError("分段二层像素之前有额外修改器，未覆盖：" + obj.name)
+    return source, adapter, declared[label]["cells"]
+
+
+def append_segment_cells(obj, mesh, to_joint, upper, lower, cell_faces):
+    """Add 64px cells in rest space, with disconnected rigid sides at the joint."""
+    source = obj.data
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+        upper_attr = bm.verts.layers.int.new(_SEGMENT_UPPER)
+        selection = bm.faces.layers.int.new(_SEGMENT_CELL)
+        original = tuple(bm.verts)
+        upper_vertices = [original[index] for index in upper]
+        lower_vertices = [original[index] for index in lower]
+        uv_names = [layer.name for layer in source.uv_layers]
+        uv_layers = [cast(Any, bm.loops.layers.uv)[name] for name in uv_names]
+        for cell in cell_faces:
+            corners = []
+            for index, vertex_index in enumerate(cell["vertices"]):
+                point = source.vertices[vertex_index].co.copy()
+                uv = [Vector(cell["uv"][name][index]) for name in uv_names]
+                z = (to_joint @ point).z
+                corners.append((point, uv, 0.0 if abs(z) < 1e-6 else z))
+            for half, vertices in ((1, upper_vertices), (-1, lower_vertices)):
+                if not any(half * corner[2] > 0 for corner in corners):
+                    continue
+                clipped = _clip_cell(corners, half)
+                if len(clipped) < 3:
+                    continue
+                points = [bm.verts.new(corner[0]) for corner in clipped]
+                face = bm.faces.new(points)
+                face[selection] = 1
+                face.material_index = source.polygons[cell["face"]].material_index
+                uv_by_vertex = {vertex: corner[1] for vertex, corner in zip(points, clipped, strict=True)}
+                for loop in face.loops:
+                    for layer, uv in zip(uv_layers, uv_by_vertex[loop.vert], strict=True):
+                        loop[layer].uv = uv
+                vertices.extend(points)
+        bm.verts.index_update()
+        for vertex in upper_vertices:
+            vertex[upper_attr] = 1
+        bm.to_mesh(mesh)
+        return [vertex.index for vertex in upper_vertices], [vertex.index for vertex in lower_vertices]
+    finally:
+        bm.free()
+
+
+def _segment_extrusion(source, track):
+    """Merge rest pixel corners only within their own rigid segment."""
+    native = source.node_group
+    tree = native.copy()
+    track(tree)
+    tree.name = "人模二层 · 分段像素挤出"
+    tree[SOURCE_NAME] = tree.name
+    welds = [node for node in tree.nodes if node.bl_idname == "GeometryNodeMergeByDistance"]
+    upper = tree.nodes.new("GeometryNodeInputNamedAttribute")
+    upper.data_type = "INT"
+    upper.inputs["Name"].default_value = _SEGMENT_UPPER
+    lower = tree.nodes.new("FunctionNodeBooleanMath")
+    lower.operation = "NOT"
+    tree.links.new(upper.outputs["Attribute"], lower.inputs[0])
+    for weld in welds:
+        other = tree.nodes.new("GeometryNodeMergeByDistance")
+        mode = weld.inputs.get("Mode")
+        if mode is None:
+            other.mode = weld.mode
+        else:
+            other.inputs["Mode"].default_value = mode.default_value
+        other.inputs["Distance"].default_value = weld.inputs["Distance"].default_value
+        for link in tuple(weld.outputs["Geometry"].links):
+            tree.links.new(other.outputs["Geometry"], link.to_socket)
+        tree.links.new(weld.outputs["Geometry"], other.inputs["Geometry"])
+        tree.links.new(upper.outputs["Attribute"], weld.inputs["Selection"])
+        tree.links.new(lower.outputs[0], other.inputs["Selection"])
+    source.node_group = tree
+    return tree
+
+
+def install_segment_adapter(root, obj, source, track, modifier=None):
+    """Select the rest pixel surface before native extrusion and rigid deformation."""
+    from .human import parameter_owner
+
+    if modifier is None:
+        modifier = obj.modifiers.new("人模二层 · 64/128像素", "NODES")
+        obj.modifiers.move(list(obj.modifiers).index(modifier), list(obj.modifiers).index(source))
+    tree = cast(Any, bpy.data.node_groups.new("人模二层 · 分段像素", "GeometryNodeTree"))
+    track(tree)
+    tree[MARK] = 1
+    tree.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    tree.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    coarse = tree.interface.new_socket(name="64像素", in_out="INPUT", socket_type="NodeSocketBool")
+    entry = tree.nodes.new("NodeGroupInput")
+    output = tree.nodes.new("NodeGroupOutput")
+    selection = tree.nodes.new("GeometryNodeSeparateGeometry")
+    selection.domain = "FACE"
+    attr = tree.nodes.new("GeometryNodeInputNamedAttribute")
+    attr.data_type = "INT"
+    attr.inputs["Name"].default_value = _SEGMENT_CELL
+    match = tree.nodes.new("FunctionNodeBooleanMath")
+    match.operation = "XNOR"
+    tree.links.new(attr.outputs["Attribute"], match.inputs[0])
+    tree.links.new(entry.outputs[coarse.identifier], match.inputs[1])
+    tree.links.new(entry.outputs["Geometry"], selection.inputs["Geometry"])
+    tree.links.new(match.outputs[0], selection.inputs["Selection"])
+    tree.links.new(selection.outputs["Selection"], output.inputs["Geometry"])
+    for field in ("show_viewport", "show_render"):
+        obj.driver_remove(modifier.path_from_id(field))
+    modifier.node_group = tree
+    modifier.show_viewport = modifier.show_render = True
+    controller = parameter_owner(root)
+    path = input_path(modifier, coarse.identifier)
+    curve = obj.driver_add(path)
+    variable = curve.driver.variables.new()
+    variable.name = "enabled"
+    variable.targets[0].id = controller
+    from .human_state import path as parameter_path
+    variable.targets[0].data_path = parameter_path("layer_enabled")
+    resolution = int(root.get("oxal_human_skin_pixels", 64))
+    curve.driver.expression = "enabled" if resolution == 64 else "0"
+    extrusion = _segment_extrusion(source, track)
+    obj[RECORD] = {"mesh": obj.data, "group": tree, "modifier": modifier.name, "source": source.name,
+                   "segment": 1, "input": coarse.identifier, "resolution": resolution,
+                   "tree_contract": _tree_contract(tree),
+                   "drivers": _own_curves(root, obj, modifier, segment_input=coarse.identifier),
+                   "fingerprint": fingerprint(obj), "extrusion": _tree_contract(extrusion)}
+
+
 def _set_visibility(root, obj, modifier, source, resolution):
     from .human import parameter_owner
     controls = parameter_owner(root)
@@ -383,6 +570,9 @@ def prepare(transaction, root, objects, image, *, fresh_ids=()):
             raise ValueError("二层像素输入之前有额外用户修改器，未覆盖")
         if modifier is not None:
             paths = {modifier.path_from_id(name) for name in ("show_viewport", "show_render")}
+            existing = _record(obj)
+            if existing and existing.get("segment"):
+                paths.add(input_path(modifier, existing["input"]))
             animation = obj.animation_data
             bindings = [animation] if animation else []
             bindings += [strip for track in animation.nla_tracks for strip in track.strips] if animation else []
@@ -401,6 +591,19 @@ def prepare(transaction, root, objects, image, *, fresh_ids=()):
         if modifier is None and resolution == 128:
             continue
         previous_mesh, previous_record = obj.data, _record(obj)
+        if modifier is not None and previous_record and previous_record.get("segment"):
+            curve = obj.animation_data.drivers.find(input_path(modifier, previous_record["input"]))
+            previous_expression = curve.driver.expression
+            def restore_segment(obj=obj, curve=curve, expression=previous_expression, record=previous_record):
+                curve.driver.expression = expression
+                obj[RECORD] = record
+                obj.update_tag()
+            transaction.on_rollback(restore_segment)
+            curve.driver.expression = "enabled" if resolution == 64 else "0"
+            obj[RECORD] = {**previous_record, "resolution": resolution,
+                           "drivers": _own_curves(root, obj, modifier, segment_input=previous_record["input"])}
+            obj.update_tag()
+            continue
         previous_drivers = drivers.capture(obj)
         previous_index = list(obj.modifiers).index(modifier) if modifier is not None else None
         previous_flags = (modifier.show_viewport, modifier.show_render) if modifier is not None else None
