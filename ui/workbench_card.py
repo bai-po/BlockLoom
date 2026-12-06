@@ -27,6 +27,7 @@ ARM, LEG, NAME, LEG_FIXED, FOOT_FIXED, WRIST = range(21, 27)
 AUTO, KEY, IK, ROTATE, BODY, BONES = range(27, 33)
 RESTORE = 33
 LIMB_STYLE = 34
+ALIGN_CURSOR, IMPORT_CURSOR = range(35, 37)
 _TABS = ((CHARACTER, "CHARACTER", "角色"), (ENCHANT, "ENCHANT", "附魔"), (TOOLS, "TOOLS", "其他"))
 
 
@@ -179,7 +180,7 @@ def arrange(context, *, page, collapsed, sections, follow=None, title=None, orig
             right = min(right, other.x - region.x)
         elif other.type == "TOOLS" and other.x + other.width > region.x:
             left = max(left, other.x + other.width - region.x)
-    height = 46 if collapsed else 112 + sum(28 + len(rows) * 34 for _, rows in sections)
+    height = 46 if collapsed else 128 + sum(28 + len(rows) * 34 for _, rows in sections)
     ui_scale = context.preferences.system.ui_scale
     # Blender draws view navigation gizmos and tool headers above custom gizmos.
     if context.space_data.show_gizmo_navigate:
@@ -241,6 +242,7 @@ def arrange(context, *, page, collapsed, sections, follow=None, title=None, orig
             down += 34
         down += 2
     cell(-1, 14, down + 2, width - 28, 16, "hint", "Shift+Q 开关 · Esc 收起")
+    cell(-1, 14, down + 18, width - 28, 16, "hint", "可在插件设置中切换默认是否开启")
     return scale, cells
 
 

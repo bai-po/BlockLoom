@@ -1,6 +1,6 @@
 """Independent BaiPo instances with native controls and explicit edit commands.
 
-Identity oxal.human / 2.4.14; NEW_INSTANCE; instance ownership.
+Identity oxal.human / 2.4.18; NEW_INSTANCE; instance ownership.
 Versioned native templates in human_source, pinned by SOURCE.json.
 No plugin driver functions, frame handlers, or playback-time reconstruction.
 """
@@ -9,7 +9,9 @@ import ast
 import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping
+from contextlib import ExitStack
 from pathlib import Path
 from time import perf_counter
 from typing import Any, cast
@@ -87,6 +89,77 @@ def _matches(item: Any, name: str) -> bool:
     return actual == name or (actual.startswith(name + ".") and actual[len(name) + 1:].isdigit())
 
 
+def apply_human_style(scene, root, rig, style):
+    from ..asset.asset_geometry import Creation
+    from ..asset.segmented_limbs import SEG_MARK, _is_part_official_leg, _limb
+    from ..asset.segmented_limbs import apply_human_style as apply_style
+    from ..outline.outline_native import prepared
+    from .armor_rim import bind_rigid_rim, bind_segment_clearance
+    from .human_armor import (
+        model_uses_leg_plates,
+        objects,
+        part_of,
+        restore_features,
+        suspend_features,
+    )
+    from .segmented_armor import (
+        bind_boot_to_ankle,
+        bind_relief,
+        bind_shell_gap,
+        needs_ankle_binding,
+        needs_relief_adapter,
+        needs_shell_gap,
+    )
+
+    if style != 2:
+        apply_style(scene, root, rig, style)
+        return
+
+    native_plates = model_uses_leg_plates(root)
+    outlined = {
+        obj: {"enchant_outline_prepared": prepared(obj, role="enchant")}
+        for obj in root.all_objects
+        if obj.type == "MESH" and part_of(obj)
+        and ((native_plates and obj.parent_type != "BONE" and needs_shell_gap(obj))
+             or (part_of(obj) == "feet" and needs_ankle_binding(obj))
+             or ((not obj.get(SEG_MARK) or needs_relief_adapter(obj))
+                 and (role := _limb(obj)) and not _is_part_official_leg(obj, role[1])))
+        and (prepared(obj, role="armor") or prepared(obj, role="enchant"))
+    }
+    if outlined:
+        # Validate and detach while the original Mesh/Key and exact modifier
+        # identities still exist. The appendable outline preferences and
+        # animation channels stay on their original controller.
+        with Creation() as suspension:
+            suspension.owner = root
+            suspend_features(suspension, root, outlined)
+            suspension.prepare_commit(root)
+            suspension.finish_commit()
+    try:
+        apply_style(scene, root, rig, style)
+    finally:
+        # The bake may already have replaced a subset of meshes when it fails.
+        # Rebuild on the currently owned mesh of every suspended part.
+        with Creation() as features:
+            features.owner = root
+            if native_plates:
+                bind_segment_clearance(objects(root, "legs"), features.track)
+            for obj in (*objects(root, "chest"), *objects(root, "legs")):
+                bind_relief(obj, features.track, on_rollback=features.on_rollback)
+                bind_rigid_rim(obj, rig, on_rollback=features.on_rollback)
+            for obj in objects(root, "feet"):
+                if needs_ankle_binding(obj):
+                    bind_boot_to_ankle(obj, rig, features.track, on_rollback=features.on_rollback)
+            if native_plates:
+                for obj in (*objects(root, "legs"), *objects(root, "feet")):
+                    if obj.parent_type != "BONE":
+                        bind_shell_gap(obj, features.track, on_rollback=features.on_rollback)
+            for obj, record in outlined.items():
+                restore_features(features, root, obj, record)
+            if features.ids or outlined:
+                features.commit(root)
+
+
 def _place_at_cursor(root: Any, rig: Any, position: Any) -> None:
     """Move independent objects once; the native plate follows the head bone."""
     for obj in tuple(root.all_objects):
@@ -106,6 +179,23 @@ def _place_at_cursor(root: Any, rig: Any, position: Any) -> None:
 
 def roots(scene: Any) -> list[Any]:
     return [c for c in scene.collection.children_recursive if c.get(ASSET_ID) == RESOURCE_ID and c.get(INSTANCE)]
+
+
+def _human_group(scene, on_rollback):
+    for group in scene.collection.children:
+        if _is_human_group(group):
+            return group
+    group = bpy.data.collections.new("人模")
+    on_rollback(bpy.data.collections.remove, group)
+    group["oxal_mc_studio_human_group"] = True
+    group.color_tag = "COLOR_06"
+    scene.collection.children.link(group)
+    return group
+
+
+def _is_human_group(group):
+    return (group.get("oxal_mc_studio_human_group") and group.library is None
+            and group.override_library is None and group.users == 1 + int(group.use_fake_user))
 
 
 def resolve_human(scene: Any, instance_id: str = "") -> Any:
@@ -298,7 +388,7 @@ def _private_materials(root: Any, transaction: AppendTransaction) -> None:
 
 def prepare_skin_shader_repair(transaction, root):
     """Migrate the selected Beta instance without replacing its skin material."""
-    if model_version(root) not in {"2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16"}:
+    if model_version(root) not in {"2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16", "2.4.17", "2.4.18"}:
         return
     from .human_skin_shader import compact_lid_group, lid_group, validate_lid_faces
 
@@ -393,6 +483,16 @@ def _prepare_controls(root: Any, rig: Any, *, objects: Any = None, material_ids:
             feature, value = variant[obj]
             for attr in ("hide_viewport", "hide_render"):
                 _drive(obj, attr, root, f"value!={value}", {"value": feature})
+        if model_version(root) == CURRENT and any(_matches(obj, name) for name in (
+                "L腿二层", "R腿二层", "L腿-官方二层", "R腿-官方二层")):
+            variables = {"boots": "feet_enabled", "leggings": "legs_enabled"}
+            covered = "boots and leggings"
+            if obj in variant:
+                feature, value = variant[obj]
+                variables["value"] = feature
+                covered = f"value!={value} or ({covered})"
+            for attr in ("hide_viewport", "hide_render"):
+                _drive(obj, attr, root, covered, variables)
         if _matches(obj, "名字"):
             for attr in ("hide_viewport", "hide_render"):
                 _drive(obj, attr, root, "not enabled", {"enabled": "name_enabled"})
@@ -402,6 +502,9 @@ def _prepare_controls(root: Any, rig: Any, *, objects: Any = None, material_ids:
                     _drive(obj, attr, root, f"mode!={mode}", {"mode": "back_mode"})
         part = _armor_part(obj)
         if part:
+            from ..asset.creature_armor_fit import _OUTWARD_RELIEF
+            from .native_ankle import ANKLE_MODIFIERS
+
             variables = {"enabled": part + "_enabled"}
             expr = "not enabled"
             if part in {"legs", "feet"} and any(s in source_name(obj) for s in ("左", "右")):
@@ -412,14 +515,20 @@ def _prepare_controls(root: Any, rig: Any, *, objects: Any = None, material_ids:
             for modifier in obj.modifiers:
                 if (modifier.type == "NODES" and modifier.node_group
                         and not modifier.name.startswith("分段方块 · ")
+                        and modifier.name not in ANKLE_MODIFIERS
                         and not any(modifier.node_group.get(marker) for marker in (
                             "bp_armor_envelope214", "blockloom_armor_rim", "oxal_mc_studio_enchant_geometry_schema",
                             "oxal_mc_studio_enchant_outline_schema", "oxal_mc_studio_solidify_outline_schema"))):
+                    shared = modifier.node_group.get(_OUTWARD_RELIEF)
                     for attr in ("show_viewport", "show_render"):
-                        _drive(obj, modifier.path_from_id(attr), root, "enabled", {"enabled": part + "_3d"})
+                        _drive(obj, modifier.path_from_id(attr), root, "1" if shared else "enabled", {"enabled": part + "_3d"})
                     for socket in modifier.node_group.interface.items_tree:
                         if getattr(socket, "in_out", "") == "INPUT" and socket.name == "厚度":
-                            _drive(obj, input_path(modifier, socket.identifier), root, "value", {"value": part + "_thickness"})
+                            variables = {"value": part + "_thickness"}
+                            if shared:
+                                variables["enabled"] = part + "_3d"
+                            _drive(obj, input_path(modifier, socket.identifier), root,
+                                   "value if enabled else 0.0" if shared else "value", variables)
             for material in (s.material for s in obj.material_slots):
                 if not material or not material.node_tree or (not full and material not in material_ids):
                     continue
@@ -557,7 +666,7 @@ class HumanTool:
         previous, selected = layer.objects.active, tuple(bpy.context.selected_objects)
         previous_root = scene.get("oxal_mc_studio_active_human")
         try:
-            with AppendTransaction(self.asset_path) as tx:
+            with ExitStack() as rollback_links, AppendTransaction(self.asset_path) as tx:
                 begin = perf_counter()
                 root = tx.append_collection(ROOT_NAME)
                 library_ms = (perf_counter() - begin) * 1000
@@ -566,6 +675,12 @@ class HumanTool:
                 for item in tuple(tx.owned):
                     item[OWNER], item[SOURCE_NAME] = identity, source_name(item)
                 rig = rig_of(root)
+                rig.name = f"白珀-人模V{RESOURCE_VERSION}骨架"
+                rig.data.name = f"白珀-人模V{RESOURCE_VERSION}骨架数据"
+                for item in (root, rig, rig.data):
+                    for name in ("bp_asset_version", "bp_model_version"):
+                        if name in item:
+                            item[name] = RESOURCE_VERSION
                 root[MAIN_RIG] = rig
                 _audit_drivers(tx.owned)
                 begin = perf_counter()
@@ -582,7 +697,8 @@ class HumanTool:
                 root.objects.link(controller)
                 root["oxal_human_controls"] = controller
                 _initialize_parameters(root, options)
-                scene.collection.children.link(root)
+                group = _human_group(scene, rollback_links.callback)
+                group.children.link(root)
                 _set_ankles(rig, bool(options.get("foot_fixed", False)))
                 _prepare_controls(root, rig)
                 from ..asset.asset_geometry import Creation
@@ -596,9 +712,26 @@ class HumanTool:
 
                 prune_initial(root, rig, tx, str(options.get("arm_mode", "SLIM")), str(options.get("leg_mode", "NORMAL")))
                 from ..asset.limb_styles import ensure as ensure_limb_styles
-                ensure_limb_styles(rig, objects=root.all_objects, track=tx.track)
+                limb_objects = tuple(root.all_objects)
+                if options.get("leg_mode") == "OFFICIAL":
+                    targets = {cast(bpy.types.LatticeModifier, mod).object
+                               for obj in limb_objects if obj.type == "MESH"
+                               for mod in obj.modifiers if mod.type == "LATTICE"}
+                    limb_objects = tuple(obj for obj in limb_objects if not (
+                        obj.type == "LATTICE" and obj.name.startswith(("L腿晶格", "R腿晶格"))
+                        and obj not in targets
+                    ))
+                ensure_limb_styles(rig, objects=limb_objects, track=tx.track)
                 from .head_squish import ensure as ensure_head_squish
                 ensure_head_squish(root, rig, tx.track)
+                from . import human_eye_emission
+                eye_binding = human_eye_emission.target(root)
+                if eye_binding is not None:
+                    with Creation() as glow:
+                        human_eye_emission.install(glow, *eye_binding)
+                        for item in glow.ids:
+                            tx.track(item)
+                        glow.commit()
                 skin = skin_image(root)
                 if skin:
                     root["oxal_human_default_skin"] = skin
@@ -630,6 +763,7 @@ class HumanTool:
                 try:
                     seal_owned(root, tx.owned)
                     tx.commit()
+                    rollback_links.pop_all()
                 except Exception:
                     if owns(root, root):
                         release_owned(root)
@@ -685,6 +819,10 @@ class HumanTool:
             from .human_migrate import migrate
 
             return migrate(self, scene_uid, options)
+        if action == "creature_armor":
+            from .creature_armor import execute
+
+            return execute(scene, options)
         if action == "library_delete":
             folder = library_path("skins").resolve()
             selected = Path(str(options.get("filepath", "")))
@@ -699,6 +837,8 @@ class HumanTool:
             rows = []
             for item in library_items(kind):
                 label = defaults.get(item, item.name)
+                if kind == "skins" and item not in defaults:
+                    label = re.sub(r"^[0-9a-f]{12}-(?=.)", "", label)
                 if item.name == "pack.json":
                     metadata = json.loads(item.read_text(encoding="utf8"))
                     if not isinstance(metadata, dict):
@@ -735,7 +875,6 @@ class HumanTool:
         rig = rig_of(root)
         if action == "apply_style":
             from ..asset.limb_styles import STYLE
-            from ..asset.segmented_limbs import apply_human_style
 
             if not isinstance(values, dict) or set(values) - {"arm_mode", "leg_mode", "limb_style", "foot_fixed", "leg_fixed", "name_enabled"}:
                 raise ValueError("人模样式选项无效")
@@ -800,6 +939,10 @@ class HumanTool:
             self._remove(scene, root)
         elif action == "parameters":
             self._parameters(root, rig, options.get("values", {}))
+        elif action == "eye_emission_prepare":
+            from .human_eye_emission import prepare
+
+            return prepare(scene, root)
         elif action == "armor_set":
             from .human_armor import set_parts
 
@@ -923,6 +1066,11 @@ class HumanTool:
                 normalized[name] = bool(value) if isinstance(default, bool) else int(value) if isinstance(default, int) else float(value)
         controller = parameter_owner(root)
         from .human_parts import replace
+        from .segmented_armor import refresh_existing
+
+        upgrade_parts = tuple(part for part in ("chest", "legs", "feet") if part + "_3d" in normalized)
+        if upgrade_parts:
+            refresh_existing(root, rig, upgrade_parts)
 
         foot = normalized.get("foot_fixed")
         old_foot = bool(controller.get(key("foot_fixed")))
@@ -1114,8 +1262,11 @@ class HumanTool:
             raise ValueError("人模含外部共享对象，未删除数据")
         if any(child in collections for parent in bpy.data.collections if parent not in collections for child in parent.children if child != root):
             raise ValueError("人模子合集被外部共享，未删除数据")
+        group = next((c for c in scene.collection.children
+                      if _is_human_group(c) and c.children.get(root.name) == root), None)
         require_no_external_users(scene, root, proven,
-                                  scene_properties={"oxal_mc_studio_active_human": root})
+                                  scene_properties={"oxal_mc_studio_active_human": root},
+                                  collection_parent=group)
         rig = rig_of(root)
         if any(c.type == "CHILD_OF" and getattr(c, "target", None) == rig for o in bpy.data.objects if o not in objects for c in o.constraints):
             raise ValueError("请先解除人模上的外部物品绑定")

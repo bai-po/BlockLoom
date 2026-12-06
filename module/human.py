@@ -137,6 +137,11 @@ class HumanCommandEndpoint(CommandEndpoint[HumanResult]):
             return
         if not isinstance(result, dict) or "library" not in result:
             return
+        icons = {}
+        if result["kind"] == "skins":
+            from ..ui.human import refresh_skin_previews
+
+            icons = refresh_skin_previews(item["filepath"] for item in result["library"])
         for manager in bpy.data.window_managers:
             state = getattr(manager, "oxal_mc_studio_human_ui", None)
             if state is None:
@@ -146,6 +151,7 @@ class HumanCommandEndpoint(CommandEndpoint[HumanResult]):
             for item in result["library"]:
                 row = state.library_rows.add()
                 row.label, row.filepath = item["label"], item["filepath"]
+                row.preview_icon = icons.get(row.filepath, 0)
             state.library_index = min(state.library_index, max(0, len(state.library_rows) - 1))
             if result["kind"] == "skins":
                 paths = [row.filepath for row in state.library_rows]

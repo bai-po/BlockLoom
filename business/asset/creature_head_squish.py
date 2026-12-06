@@ -11,6 +11,7 @@ from ...util.bone_visibility import assign_hidden_collection, set_bone_hidden
 from ..human import head_squish
 from ..human.human_parts import _edit_rig
 from ..human.human_state import OWNER, SOURCE_NAME
+from .creature_parts import MESH_SIGNATURE, mesh_signature
 
 _GRID_MOD = "头部挤压 · 曲面细分"
 _EYELID_COORD = "头部挤压 · 眼皮坐标"
@@ -130,6 +131,7 @@ def _precut_head_mesh(obj, rig, cage, head_height, track):
     # the eye aperture. Leave their authored vertices and keys intact.
     if obj.name.startswith(("眼睑 · ", "下眼睑 · ")) and mesh.shape_keys:
         return
+    refresh_signature = MESH_SIGNATURE in obj and obj[MESH_SIGNATURE] == mesh_signature(mesh)
     # Never mutate a mesh datablock shared by multiple objects.
     if mesh.users > 1:
         mesh = mesh.copy()
@@ -224,6 +226,8 @@ def _precut_head_mesh(obj, rig, cage, head_height, track):
 
     mesh[_PRECUT_MARK] = _PRECUT_VERSION
     mesh.update()
+    if refresh_signature:
+        obj[MESH_SIGNATURE] = mesh_signature(mesh)
 
 
 def _eyelid_coord_group(root, track):
@@ -392,7 +396,7 @@ def _bind_face_widgets(rig, cage, track):
         bone.custom_shape = widget
 
 
-def bind(root, rig, objects, track=None):
+def bind(root, rig, objects, track=None, *, geometry_only=False):
     """Bind newly attached head meshes (e.g., creature helmets) to the head-squish cage."""
     cage = root.get(head_squish._FIELD)
     if cage is None:
@@ -403,7 +407,10 @@ def bind(root, rig, objects, track=None):
     rec = track if track is not None else (lambda _item: None)
     for obj in objects:
         if _is_head_mesh(obj, rig, head_desc):
-            _bind_mesh(obj, root, rig, cage, head_height, rec)
+            if geometry_only:
+                _precut_head_mesh(obj, rig, cage, head_height, rec)
+            else:
+                _bind_mesh(obj, root, rig, cage, head_height, rec)
 
 
 def ensure(root, rig, objects, track, *, species=None):

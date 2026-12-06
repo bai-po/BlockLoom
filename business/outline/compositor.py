@@ -779,7 +779,10 @@ def apply(scene, options):
             if action == "COMP_GLOW":
                 if existing.label == "便携辉光":
                     existing.label = "合成辉光"
+                if existing.mute:
+                    enabled_nodes.append(existing)
                 existing.mute = False
+                _preview(scene, tree, new, link, target)
                 return {"message": "已启用合成辉光，可按 F12 查看最终渲染"}
             inverse = None
             if not existing.get("blockloom_depth_revision"):
@@ -833,8 +836,7 @@ def apply(scene, options):
                 glow.glare_type = "FOG_GLOW"
             link(source, glow.inputs["Image"])
             link(glow.outputs["Image"], target)
-            if any(node.get(MARK) == "mix" for node in tree.nodes):
-                _preview(scene, tree, new, link, target)
+            _preview(scene, tree, new, link, target)
             return {"message": "已启用合成辉光，可按 F12 查看最终渲染"}
         if render is None:
             raise ValueError("合成树缺少渲染通道")

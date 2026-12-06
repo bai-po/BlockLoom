@@ -24,7 +24,10 @@ from .human_source import CURRENT, skin_materials, skin_modifier_inputs, skin_no
 
 MANIFEST = Path(__file__).resolve().parents[2] / 'asset/human/LEGACY_MIGRATION.json'
 REPLACEMENT = 'oxal_mc_studio_legacy_replacement'
-_BETA_SOURCES = frozenset({'2.4.0', '2.4.2', '2.4.3', '2.4.4', '2.4.5', '2.4.6', '2.4.7', '2.4.8', '2.4.9', '2.4.10', '2.4.11', '2.4.12'})
+_BETA_SOURCES = frozenset({
+    '2.4.0', '2.4.2', '2.4.3', '2.4.4', '2.4.5', '2.4.6', '2.4.7', '2.4.8',
+    '2.4.9', '2.4.10', '2.4.11', '2.4.12', '2.4.13', '2.4.14', '2.4.15', '2.4.16', '2.4.17',
+})
 
 
 def _manifest():

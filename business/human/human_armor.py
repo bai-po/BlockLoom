@@ -18,7 +18,7 @@ from .human_parts import (
     _forget,
     _restore_materials,
 )
-from .human_source import DATA, armor_declaration, armor_path, model_version
+from .human_source import CURRENT, DATA, armor_declaration, armor_path, model_version
 from .human_state import OWNER, PARTS, SOURCE_NAME, key, path
 from .native_ankle import ANKLE_MODIFIERS
 
@@ -88,6 +88,8 @@ def objects(root, part):
 
 BOOT_BINDING = "blockloom_boot_ankle"
 BOOT_MODIFIER = "铁靴 · 原版脚腕"
+RIGID_BOOT_BINDING = 2
+SKIN_BOOT_BINDING = 3
 KNEE_FIT = "护腿 · 膝前留量"
 
 
@@ -99,7 +101,20 @@ def leg_plate_bone(obj):
 
 
 def model_uses_leg_plates(root):
-    return model_version(root) in {"2.4.14", "2.4.15", "2.4.16"}
+    return model_version(root) in {"2.4.14", "2.4.15", "2.4.16", "2.4.17", "2.4.18"}
+
+
+def _boot_bone(obj):
+    name = source_name(obj).split(".", 1)[0].removesuffix("-官方腿")
+    return {"盔甲左脚": "L.脚腕", "盔甲右脚": "R.脚腕"}.get(name)
+
+
+def needs_skin_boot(root, obj):
+    from .segmented_armor import uses_outward_relief
+
+    return (model_version(root) == CURRENT and _boot_bone(obj) is not None
+            and not uses_outward_relief(obj)
+            and obj.get(BOOT_BINDING) != SKIN_BOOT_BINDING)
 
 
 def bind_legacy_leg_plate(obj, rig):
@@ -129,6 +144,116 @@ def bind_boot(obj, rig):
     binding.object = rig
     obj.modifiers.move(obj.modifiers.find(binding.name), obj.modifiers.find(lattice.name) + 1)
     obj[BOOT_BINDING] = 1
+
+
+def reconstruct_retired_rigid_boot(obj, rig, *, visibly_disabled=False):
+    """Reproduce the superseded ankle-parent binding for saved armor validation."""
+    name = _boot_bone(obj)
+    if not name or obj.get(BOOT_BINDING) == RIGID_BOOT_BINDING:
+        return
+    bone = rig.data.bones[name]
+    stack = obj.modifiers
+    armature = next((modifier for modifier in stack if modifier.type == "ARMATURE"), None)
+    lattice = next((modifier for modifier in stack if modifier.type == "LATTICE"), None)
+    if lattice is not None:
+        lattice.strength = 0.0
+        if visibly_disabled:
+            lattice.show_viewport = lattice.show_render = False
+    if armature is None:
+        armature = stack.new(BOOT_MODIFIER, "ARMATURE")
+        if lattice is not None:
+            stack.move(stack.find(armature.name), stack.find(lattice.name) + 1)
+    armature.object = rig
+    armature.use_vertex_groups = armature.use_bone_envelopes = False
+    if visibly_disabled:
+        armature.show_viewport = armature.show_render = False
+    # Bone parenting uses the bone tail, so convert the authored inverse in
+    # rest space. The same bind remains exact when armor is equipped in a pose.
+    inverse = obj.matrix_parent_inverse.copy()
+    obj.parent = rig
+    obj.parent_type = "BONE"
+    obj.parent_bone = name
+    obj.matrix_parent_inverse = (bone.matrix_local @ Matrix.Translation((0, bone.length, 0))).inverted() @ inverse
+    obj[BOOT_BINDING] = RIGID_BOOT_BINDING
+
+
+def bind_skin_boot(obj, rig, *, rest_inverse=None):
+    """Use the skin's Armature deformation for the intact native mesh and relief."""
+    if not _boot_bone(obj) or obj.get(BOOT_BINDING) == SKIN_BOOT_BINDING:
+        return
+    if rest_inverse is not None:
+        obj.parent_type = "OBJECT"
+        obj.parent_bone = ""
+        obj.matrix_parent_inverse = rest_inverse
+    stack = obj.modifiers
+    armature = next((m for m in stack if m.type == "ARMATURE"), None)
+    lattice = next((m for m in stack if m.type == "LATTICE"), None)
+    if lattice is not None:
+        stack.remove(lattice)
+    if armature is None:
+        armature = stack.new(BOOT_MODIFIER, "ARMATURE")
+    armature.object = rig
+    armature.use_vertex_groups, armature.use_bone_envelopes = True, False
+    armature.show_viewport = armature.show_render = True
+    obj[BOOT_BINDING] = SKIN_BOOT_BINDING
+
+
+def _upgrade_skin_boot(transaction, obj, rig, rest_inverse):
+    from ...util import drivers
+    from .segmented_armor import RIGID_BOOT, SHELL_GAP
+
+    stack = obj.modifiers
+    retired = [(index, mod.name, mod.type, drivers._properties(mod, exclude=("name", "type", "is_active")),
+                {socket.identifier: get_input(mod, socket.identifier)
+                 for socket in mod.node_group.interface.items_tree
+                 if getattr(socket, "in_out", "") == "INPUT" and socket.bl_rna.properties.get("default_value")}
+                if mod.type == "NODES" and mod.node_group else {})
+               for index, mod in enumerate(stack)
+               if mod.type == "LATTICE" or mod.name in {RIGID_BOOT, SHELL_GAP, *ANKLE_MODIFIERS}]
+    old_drivers = drivers.capture(obj)
+    old_binding = obj.get(BOOT_BINDING)
+    signature_key = "oxal_human_armor_geometry"
+    old_signature = obj.get(signature_key)
+    parent_type, parent_bone, inverse = obj.parent_type, obj.parent_bone, obj.matrix_parent_inverse.copy()
+    armature = next((m for m in stack if m.type == "ARMATURE"), None)
+    armature_flags = ((armature.use_vertex_groups, armature.use_bone_envelopes,
+                       armature.show_viewport, armature.show_render) if armature is not None else None)
+    def restore():
+        obj.parent_type, obj.parent_bone, obj.matrix_parent_inverse = parent_type, parent_bone, inverse
+        if old_binding is None:
+            if BOOT_BINDING in obj:
+                del obj[BOOT_BINDING]
+        else:
+            obj[BOOT_BINDING] = old_binding
+        if old_signature is None:
+            obj.property_unset(signature_key)
+        else:
+            obj[signature_key] = old_signature
+        if armature is not None and armature_flags is not None:
+            (armature.use_vertex_groups, armature.use_bone_envelopes,
+             armature.show_viewport, armature.show_render) = armature_flags
+        elif (added := stack.get(BOOT_MODIFIER)) is not None:
+            stack.remove(added)
+        for index, name, kind, settings, inputs in retired:
+            if stack.get(name) is None:
+                modifier = stack.new(name, kind)
+                drivers._write(modifier, settings)
+                for identifier, value in inputs.items():
+                    set_input(modifier, identifier, value)
+                stack.move(stack.find(name), index)
+        drivers.restore(obj, old_drivers)
+
+    if obj.animation_data and (obj.animation_data.action or obj.animation_data.nla_tracks):
+        raise ValueError("靴子含对象动画，未更改绑定：" + obj.name)
+    transaction.on_rollback(restore)
+    for _, name, _, _, _ in reversed(retired):
+        modifier = stack[name]
+        for curve in old_drivers["curves"]:
+            if curve["path"].startswith(modifier.path_from_id()):
+                obj.driver_remove(curve["path"], curve["index"])
+        stack.remove(modifier)
+    bind_skin_boot(obj, rig, rest_inverse=rest_inverse)
+    obj[signature_key] = geometry_signature(obj, root=transaction.owner)
 
 
 def fit_knee(obj, rig):
@@ -170,14 +295,18 @@ def generated_native_modifiers(root, obj):
     return (*generated_modifiers(root, obj), *armor_outline_modifiers(root, obj), *helmet_modifiers(root, obj))
 
 
-def geometry_signature(obj, *, root=None, legacy_stack=()):
+def geometry_signature(obj, *, root=None, legacy_stack=(), include_uv_values=True, include_coordinates=True):
     """Keep the released hash while excluding only proven generated modifiers."""
     generated = (*generated_native_modifiers(root, obj), *legacy_stack) if root is not None else ()
     from ..asset.segmented_limbs import _CAP, _CUT, ARMOR_REST
     from .armor_rim import CAPTURE, FOLLOW, ORIGINAL, SEGMENT_BASE
-    names = {_CAP, _CUT, ARMOR_REST, CAPTURE, FOLLOW, ORIGINAL, SEGMENT_BASE}
+    from .segmented_armor import BOOT_SKIN_WEIGHTS, RIGID_BOOT, SHELL_GAP
+    names = {_CAP, _CUT, ARMOR_REST, CAPTURE, FOLLOW, ORIGINAL, SEGMENT_BASE, BOOT_SKIN_WEIGHTS, RIGID_BOOT, SHELL_GAP}
     generated = (*generated, *(m for m in obj.modifiers if m.name in names and m.type == 'NODES'))
-    content = ([tuple(v.co) for v in obj.data.vertices], [tuple(p.vertices) for p in obj.data.polygons], [(m.name, m.type) for m in obj.modifiers if m not in generated], [(layer.name, [tuple(loop.uv) for loop in layer.data]) for layer in obj.data.uv_layers], [group.name for group in obj.vertex_groups], [[(group.group, group.weight) for group in vertex.groups] for vertex in obj.data.vertices], [(c.name, c.type) for c in obj.constraints])
+    uv_layers = [(layer.name, [tuple(loop.uv) for loop in layer.data] if include_uv_values else len(layer.data))
+                 for layer in obj.data.uv_layers]
+    coordinates = [tuple(v.co) for v in obj.data.vertices] if include_coordinates else len(obj.data.vertices)
+    content = (coordinates, [tuple(p.vertices) for p in obj.data.polygons], [(m.name, m.type) for m in obj.modifiers if m not in generated], uv_layers, [group.name for group in obj.vertex_groups], [[(group.group, group.weight) for group in vertex.groups] for vertex in obj.data.vertices], [(c.name, c.type) for c in obj.constraints])
     return hashlib.sha256(json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -214,17 +343,28 @@ def _equivalent_attribute_schema(obj, actual, expected, reference=None):
             selections.add(("freestyle_edge", "BOOLEAN", "EDGE"))
     def rendering(schema):
         return sorted(tuple(row) for row in schema if tuple(row) not in selections)
+    material_index = ("material_index", "INT", "FACE")
+    in_actual = material_index in map(tuple, actual)
+    in_expected = material_index in map(tuple, expected)
+    if in_actual != in_expected:
+        source = obj if in_actual else reference
+        if source is not None and all(face.material_index == 0 for face in source.data.polygons):
+            selections.add(material_index)
     return rendering(actual) == rendering(expected)
 
 
-def initialize_geometry(obj, *, leg_rig=None):
+def initialize_geometry(obj, *, leg_rig=None, track=None):
     """Prepare and record the geometry of a newly appended source part."""
     if leg_rig is not None:
         fit_knee(obj, leg_rig)
+        if track is not None:
+            from .segmented_armor import prepare_leg_shell
+
+            prepare_leg_shell(obj, leg_rig, track)
     obj["oxal_human_armor_geometry"] = geometry_signature(obj)
     obj[ATTRIBUTE_SCHEMA] = json.dumps(_attribute_schema(obj), ensure_ascii=False)
     obj[SHAPE_SCHEMA] = _shape_key_contract(obj.data.shape_keys) or ""
-    if leg_rig is not None:
+    if leg_rig is not None and track is None:
         bind_boot(obj, leg_rig)
 
 
@@ -266,11 +406,17 @@ def _shape_key_contract(keys, *, root=None):
 
 def _validate_geometry(root, obj, signatures, reference=None, *, native_contract=None):
     require_owned(root, (obj, obj.data))
+    from ..asset.segmented_limbs import SEG_MARK
+    if obj.get(SEG_MARK):
+        if native_contract is None:
+            raise ValueError("盔甲缺少分段模板，未移除：" + obj.name)
+        native_contract.validate_segment(root, obj, reference)
+        return
     signature = obj.get("oxal_human_armor_geometry", signatures.get(source_identity(obj)))
     # A47/A48 could append the body's four ankle modifiers after stamping this
     # hash. Their complete RNA, order, sockets and drivers are checked below.
     legacy_stack = [m for m in obj.modifiers if m.name in ANKLE_MODIFIERS] if leg_plate_bone(obj) and model_uses_leg_plates(root) else []
-    binding = obj.modifiers.get(BOOT_MODIFIER) if obj.get(BOOT_BINDING) == 1 else None
+    binding = obj.modifiers.get(BOOT_MODIFIER) if obj.get(BOOT_BINDING) in {1, RIGID_BOOT_BINDING} else None
     additions = [*legacy_stack, binding] if binding else legacy_stack
     if obj.data.animation_data or not signature or signature != geometry_signature(obj, root=root, legacy_stack=additions):
         raise ValueError("盔甲网格已有用户修改，未移除：" + obj.name)
@@ -313,8 +459,32 @@ def validate_parts(root, members, references):
         _validate_geometry(root, obj, signatures, canonical.get(source_identity(obj)), native_contract=native_contract)
 
 
+def repair_skin_boots(root, rig):
+    """Upgrade old boots when the user edits their 3D option."""
+    from ..asset.asset_geometry import Creation
+    from ..outline.outline_native import prepared
+
+    targets = tuple(obj for obj in objects(root, "feet") if needs_skin_boot(root, obj))
+    if not targets:
+        return
+    with AppendTransaction(armor_path(root)) as source:
+        staged = source.append_collection("OXAL_ARMOR_ALL")
+        references = {source_identity(obj): obj for obj in staged.all_objects if part_of(obj) == "feet"}
+        inverses = {name: obj.matrix_parent_inverse.copy() for name, obj in references.items()}
+        validate_parts(root, targets, references)
+        records = {obj: {"enchant_outline_prepared": prepared(obj, role="enchant")} for obj in targets}
+        with Creation() as transaction:
+            transaction.owner = root
+            suspend_features(transaction, root, targets)
+            for obj, record in records.items():
+                _upgrade_skin_boot(transaction, obj, rig, inverses[source_identity(obj)])
+                restore_features(transaction, root, obj, record)
+            transaction.commit(root)
+
+
 def capture_materials(root, obj):
     """Retain real shader IDs and feature readiness before retiring a part."""
+    from ..asset.segmented_limbs import SEG_MARK
     from ..enchantment.enchantment_outline import generated_modifiers, outline_prepared
     from ..outline.outline_native import base_slots
     from .human_armor_outline import generated_modifiers as armor_outline_modifiers
@@ -327,6 +497,10 @@ def capture_materials(root, obj):
     record = _capture_materials(obj, slots=slots)
     if any(index >= len(slots) for index in record["faces"]):
         raise ValueError("盔甲原始面使用了生成描边材质，未覆盖")
+    if obj.get(SEG_MARK):
+        indices = set(record["faces"])
+        if len(indices) == 1:
+            record["uniform_segment_material"] = next(iter(indices))
     record["backups"] = {name: value for name, value in obj.items()
                          if name.startswith(PACK_BACKUP) and isinstance(value, bpy.types.Material)}
     # The native per-part 3D controls remain on the human owner. The obsolete
@@ -443,8 +617,22 @@ def restore_features(transaction, root, obj, record=None):
     """Recreate native feature graphs on a newly appended armor part."""
     from ..enchantment import enchantment_outline
     from . import human_armor_outline
+    from .segmented_armor import (
+        bind_boot_skin_weights,
+        bind_leg_lattices,
+        bind_shell_gap,
+    )
 
     suspend_features(transaction, root, (obj,))
+    if obj.get(BOOT_BINDING) == SKIN_BOOT_BINDING:
+        from .human import rig_of
+
+        bind_boot_skin_weights(obj, rig_of(root), transaction.track, on_rollback=transaction.on_rollback)
+    if model_uses_leg_plates(root) and obj.parent_type != "BONE":
+        from .human import rig_of
+
+        bind_shell_gap(obj, transaction.track, on_rollback=transaction.on_rollback)
+        bind_leg_lattices(root, rig_of(root), obj)
     owner = glint_owner(root, obj, transaction=transaction)
     if owner is not None:
         prepare_controls(transaction, root, (owner,))
@@ -625,6 +813,7 @@ def set_parts(root, rig, parts, enabled, *, repair=False):
     ensure_mutation_allowed()
     from ..asset.asset_geometry import Creation
     from .human import _prepare_controls, _private_materials, parameter_owner
+    from .segmented_armor import uses_outward_relief
     if bpy.context.mode != "OBJECT":
         raise ValueError("请在物体模式添加或移除盔甲")
     if not isinstance(enabled, bool) or (not parts and not repair) or set(parts) - set(PARTS) or (repair and enabled):
@@ -634,7 +823,10 @@ def set_parts(root, rig, parts, enabled, *, repair=False):
     old_values = {part: bool(controller[key(part + "_enabled")]) for part in parts}
     outgoing = {o for part in parts for o in objects(root, part)} if not enabled else set()
     native_profile = model_uses_leg_plates(root)
+    boot_upgrades = tuple(o for o in objects(root, "feet") if repair and o not in outgoing and needs_skin_boot(root, o))
     upgrade = tuple(o for o in root.all_objects if repair and native_profile and o not in outgoing
+                    and o not in boot_upgrades and o.get(BOOT_BINDING) not in {RIGID_BOOT_BINDING, SKIN_BOOT_BINDING}
+                    and not uses_outward_relief(o)
                     and (bone := leg_plate_bone(o)) and (o.parent_type == 'BONE' or
                     (bone.endswith(".脚腕") and BOOT_BINDING not in o) or
                     (bone.endswith(".大腿IK绑定") and
@@ -653,7 +845,7 @@ def set_parts(root, rig, parts, enabled, *, repair=False):
                        if repair else ())
     _check_retirement(root, outgoing)
     signatures = {}
-    if outgoing or feature_members or upgrade:
+    if outgoing or feature_members or upgrade or boot_upgrades:
         metadata = json.loads(armor_declaration(root).read_text("utf-8"))
         signatures = {item["name"]: item["geometry_signature"] for entries in metadata.values() for item in entries}
     previous_registry = dict(root[REGISTRY].items())
@@ -682,14 +874,15 @@ def set_parts(root, rig, parts, enabled, *, repair=False):
     source = armor_path(root)
     with AppendTransaction(source) as tx:
         incoming, states = set(), {}
-        needs_reference = bool(outgoing or feature_members or upgrade)
+        needs_reference = bool(outgoing or feature_members or upgrade or boot_upgrades)
         staged = tx.append_collection("OXAL_ARMOR_ALL") if missing or needs_reference else None
         references = {source_identity(obj): obj for obj in staged.all_objects if part_of(obj)} if staged else {}
-        original_inverses = {obj: references[source_identity(obj)].matrix_parent_inverse.copy() for obj in upgrade}
+        original_inverses = {obj: references[source_identity(obj)].matrix_parent_inverse.copy() for obj in (*upgrade, *boot_upgrades)
+                             if source_identity(obj) in references}
         from .human_armor_contract import NativeArmorContract
 
         native_contract = NativeArmorContract(root, references.values())
-        for obj in dict.fromkeys((*outgoing, *feature_members, *upgrade)):
+        for obj in dict.fromkeys((*outgoing, *feature_members, *upgrade, *boot_upgrades)):
             _validate_geometry(root, obj, signatures, references.get(source_identity(obj)), native_contract=native_contract)
         for obj in upgrade:
             if obj.animation_data and (obj.animation_data.action or obj.animation_data.nla_tracks):
@@ -725,7 +918,8 @@ def set_parts(root, rig, parts, enabled, *, repair=False):
                 if state:
                     _restore_materials(obj, state)
                 states[obj] = state
-                initialize_geometry(obj, leg_rig=rig if native_profile else None)
+                initialize_geometry(obj, leg_rig=rig if native_profile else None,
+                                    track=tx.track if model_version(root) == CURRENT else None)
             kept = set(incoming)
             users = bpy.data.user_map(subset=tuple(tx.owned))
             while True:
@@ -739,6 +933,13 @@ def set_parts(root, rig, parts, enabled, *, repair=False):
         with Creation() as features:
             features.owner = root
             features.on_rollback(restore)
+            if boot_upgrades:
+                from .segmented_armor import bind_boot_skin_weights
+
+                suspend_features(features, root, boot_upgrades)
+                for obj in boot_upgrades:
+                    _upgrade_skin_boot(features, obj, rig, original_inverses[obj])
+                    bind_boot_skin_weights(obj, rig, features.track, on_rollback=features.on_rollback)
             for obj, signature in knee_contracts.items():
                 prior = obj.get(SHAPE_SCHEMA)
                 def undo_knee(obj=obj, prior=prior):
@@ -788,13 +989,26 @@ def set_parts(root, rig, parts, enabled, *, repair=False):
                 bind_head_squish(root, incoming)
             if incoming and "blockloom_limb_style" in rig:
                 from ..asset.segmented_limbs import bind_segments
-                from .armor_rim import bind_rims
+                from .armor_rim import bind_rigid_rim, bind_rims, bind_segment_clearance
+                from .segmented_armor import (
+                    bind_boot_to_ankle,
+                    bind_relief,
+                    needs_ankle_binding,
+                )
+
                 bind_segments(root, rig, incoming, tx.track)
+                for obj in incoming:
+                    bind_relief(obj, tx.track)
+                    if int(rig.get("blockloom_limb_style", 0)) == 2 and needs_ankle_binding(obj):
+                        bind_boot_to_ankle(obj, rig, tx.track)
                 if native_profile:
                     bind_rims(root, rig, incoming, tx.track)
+                    for obj in incoming:
+                        bind_rigid_rim(obj, rig)
+                    bind_segment_clearance(incoming, tx.track)
             # The appended IDs are proven before the feature service receives
             # them. Its own new IDs remain in the nested rollback journal.
-            seal_owned(root, tx.owned)
+            seal_owned(root, live_ids(tx.owned))
             if feature_members:
                 refresh_features(features, root, feature_members, upgrade_materials=True)
             for obj in incoming:
@@ -862,7 +1076,7 @@ def _binding_repairs(root, rig, excluded=()):
             reference = references.get(source_identity(obj))
             if reference is None or reference.parent is None or reference.parent.type != "ARMATURE":
                 raise ValueError("盔甲来源绑定未知，未改写现有部件：" + obj.name)
-            if obj.parent_type == 'BONE' and obj.parent_bone == leg_plate_bone(obj):
+            if obj.parent_type == 'BONE' and obj.parent_bone == (leg_plate_bone(obj) or _boot_bone(obj)):
                 continue
             inverse = reference.matrix_parent_inverse.copy()
             if close(obj.matrix_parent_inverse, inverse):
@@ -884,16 +1098,23 @@ def _binding_repairs(root, rig, excluded=()):
 def repair(root, rig):
     """Explicit Beta migration: never retire armor controlled by existing animation."""
     ensure_mutation_allowed()
+    from .armor_rim import legacy_official_rim
     from .human import parameter_owner
     controller = parameter_owner(root)
     removable = [part for part in PARTS if not controller[key(part + "_enabled")] and not animated(controller, path(part + "_enabled"))]
     replacements = _binding_repairs(root, rig, excluded=removable)
     before = [(obj, obj.matrix_parent_inverse.copy()) for obj, _ in replacements]
+    rims = [binding for obj in objects(root, "legs") if "legs" not in removable
+            and (binding := legacy_official_rim(root, rig, obj))]
     try:
         for obj, inverse in replacements:
             obj.matrix_parent_inverse = inverse
+        for modifier, port, _, target in rims:
+            set_input(modifier, port, target)
         set_parts(root, rig, removable, False, repair=True)
     except Exception:
+        for modifier, port, previous, _ in rims:
+            set_input(modifier, port, previous)
         for obj, inverse in before:
             obj.matrix_parent_inverse = inverse
         raise

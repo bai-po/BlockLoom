@@ -111,3 +111,9 @@ BlockLoom 插件源码发布到 `https://github.com/bai-po/BlockLoom.git` 的 `m
 - 测试使用隔离配置、扩展仓库和工程，覆盖真实安装/启用、重复启停、失败回滚、四个模块的导入、原生动画、Undo/Redo、保存重开和渲染安全；接线细则仍引用 Bus Skill。
 - 原生 API 布局差异集中在共用能力适配层，以真实 RNA 能力和数据契约识别；不能捕获异常后跳过功能、用失效驱动的 `valid` 标志代替实际帧值，也不扩大到未经验证的未来版本。
 - 在对话中列明实测版本与未测边界。便携测试运行时及校验信息留在 `.dev/`，不修改用户安装、不默认保存用户偏好。
+
+## FOX 原生 NLA 动作共享回归
+
+- 凡涉及白珀人模或生物的**骨架、控制器、四肢风格（弯曲/直角/分段/官方）或 2D/3D 盔甲绑定**改动，执行动画/NLA 共享回归时，必须使用仓库留存脚本 [fox_nla_sharing_check.py](scripts/fox_nla_sharing_check.py) 与项目真实 FOX NLA 源工程 `D:\codex\OXAL\输入\生物关键帧测试\FOX原生NLA互用验证\FOX原工程 · NLA.blend`（动作 `白珀人模2.0动作.003`，帧段 `384–486`），**必须输出完整帧段回放视频（`.mp4`，宽屏横构图清晰可见各角色），禁止只交静态抽帧图或用临时捏造的假动作替代**。
+- 回归至少覆盖 Blender `4.5` 与 `5.3`：验证 10 类角色（白珀人模 + 成体/幼体/独立生物）共享同一 Action 时的 Action Slot 自动绑定、11 根核心控制骨 `matrix_basis` 与白珀零偏差，以及在挂有 NLA 轨道时切换 `limb_style`、`leg_mode`、开关盔甲与切换 2D/3D 后 NLA 轨道与 Strip 完整无损且零异常。
+- 该脚本放在 `.agents/skills/oxal-project/scripts/` 下受 Git 跟踪，且被 `blender_manifest.toml` 的 `".*"` 规则自动排除在 `.zip` 发布包之外；输出视频与日志一律写入 `.dev/nla_sharing_test/`。

@@ -4,6 +4,10 @@ PREFIX = "oxal_human_"
 OWNER = "oxal_mc_studio_human_owner"
 SOURCE_NAME = "oxal_mc_studio_human_source"
 PARTS = ("head", "chest", "legs", "feet")
+EYE_EMISSION_CHANNELS = (
+    ("眼球发光颜色", "眼球发光亮度", (0.1, 0.8, 1.0, 1.0)),
+    ("眼白发光颜色", "眼白发光亮度", (1.0, 1.0, 1.0, 1.0)),
+)
 ARMS = {"SLIM": "手臂-三格", "WIDE": "手臂-四格"}
 LEGS = {"NORMAL": "腿-常规弯曲", "OFFICIAL": "腿-官方动画"}
 MATERIALS = ("皮革", "锁链甲", "铜甲", "钻石甲", "金甲", "铁甲", "下界合金甲", "海龟壳甲")
@@ -60,9 +64,9 @@ def path(name: str) -> str:
 
 def parameter_spec(name, root):
     """Version-local bounds keep legacy four-mode instances editable."""
-    from .human_source import model_version
+    from .human_source import UNIFIED_VERSIONS, model_version
 
-    if name == "back_mode" and model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16"}:
+    if name == "back_mode" and model_version(root) in UNIFIED_VERSIONS:
         return ("背饰（0 关闭 / 1 鞘翅 / 2 披风）", 0, 0, 2)
     return PARAMETERS[name]
 

@@ -6,6 +6,7 @@ from typing import cast
 import bpy
 from mathutils import Matrix, Vector
 
+from ...util.animation_edit import require_property_edit
 from ...util.bone_visibility import assign_hidden_collection, set_bone_hidden
 from ..human import head_squish
 from ..human.human_parts import _edit_rig
@@ -578,7 +579,7 @@ def _ensure_split_eye_switch(root, rig, objects, track):
             if low - pixel * .5 <= point.z <= high + pixel * .5:
                 left = min(left, point.x)
     rest = Vector((left - span * .8, front - span * .12, (high + low + span) * .5))
-    rig[_RED_EYE_PROP] = rig.get("原版生物") != "copper_golem"
+    rig[_RED_EYE_PROP] = True
     _add_vertical_toggle(root, rig, _EYE_SLIDER, _RED_EYE_PROP, rest, span, track)
 
     for eye, floor, vertices, uvs in patches:
@@ -778,6 +779,31 @@ def robe_controls_need_restore(rig):
     main = _visible_control_collection(rig)
     return (slider is not None and main is not None and main.name not in slider.collections
             and any(b.name.startswith("袍摆·") for b in rig.data.bones))
+
+
+def ensure_official_robe_clearance(rig, objects):
+    """Apply the villager's authored leg clearance to the deformed robe."""
+    for obj in objects:
+        clearance = obj.modifiers.get("袍摆 · 抬膝净空")
+        follow = obj.modifiers.get("袍摆 · 分腿跟随（官方腿）")
+        if not isinstance(clearance, bpy.types.NodesModifier) or not isinstance(follow, bpy.types.LatticeModifier):
+            continue
+        if clearance.node_group is None or clearance.show_viewport or clearance.show_render:
+            continue
+        channels = tuple(clearance.path_from_id(ch) for ch in ("show_viewport", "show_render"))
+        try:
+            for path in channels:
+                require_property_edit(obj, path)
+        except ValueError:
+            # Respect custom visibility animation on previously imported robes.
+            continue
+        # The clearance uses posed leg proxies. A subsequent lattice would move
+        # the cleared surface back through those legs.
+        source, destination = (obj.modifiers.find(mod.name) for mod in (clearance, follow))
+        if source < destination:
+            obj.modifiers.move(source, destination)
+        for path in channels:
+            _ensure_single_prop_driver(obj, path, rig, '["blockloom_official"]', "official", "official")
 
 
 def restore_robe_controls(rig):
@@ -1147,6 +1173,8 @@ def _layout_eye_switch(rig, objects):
 
 def ensure(root, rig, objects, track, *, species=None):
     """Apply helper visibility fixes and left-side appearance / red-eye / arm-switch controls."""
+    from .creature_armor_fit import ensure_armored_robe
+
     _hide_helper_lattices(objects)
 
     # 1. Restore all hidden driven left-side appearance controllers (eyes, blind_eye_red, hat).
@@ -1164,6 +1192,9 @@ def ensure(root, rig, objects, track, *, species=None):
     # Install after hand alignment so the robe-only controls do not determine
     # the hand-slider layout on illusioners and other illagers.
     _ensure_robe(root, rig, objects, track)
+    ensure_armored_robe(root, rig, objects, track)
+    if root.get("blockloom_creature_key") == "villager":
+        ensure_official_robe_clearance(rig, objects)
 
     from .creature_native_eyes import install as install_legacy_eyes
     if not install_legacy_eyes(root, rig, objects, track):
@@ -1178,5 +1209,8 @@ def ensure(root, rig, objects, track, *, species=None):
         from .creature_copper_oxidation import install
         install(root, rig, track)
     _layout_eye_switch(rig, objects)
+    from .creature_body_widgets import align as align_body_widgets
     from .creature_control_layout import arrange
+
     arrange(root, rig, objects, track, species)
+    align_body_widgets(rig, objects)

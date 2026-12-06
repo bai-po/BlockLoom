@@ -7,6 +7,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 from ...util.geometry_nodes import set_input
+from .human_state import SOURCE_NAME
 
 _TEMPLATE = Path(__file__).resolve().parents[2] / "asset/human/baipo_native_ankles.blend"
 _GROUPS = ("白珀脚腕 · 保留静置坐标", "白珀脚腕 · 保留膝形并还原坐标", "白珀脚腕 · 原版脚腕与膝部衔接")
@@ -53,6 +54,7 @@ def bind_native_ankles(rig, objects, record):
         helpers[side] = obj
         for item in (obj, obj.data, obj.data.shape_keys):
             record(item)
+        obj[SOURCE_NAME] = side + "脚腕原版晶格"
         obj["blockloom_native_ankle_side"] = side
         obj.parent = rig
         obj.matrix_parent_inverse = Matrix.Identity(4)

@@ -6,6 +6,7 @@ from typing import Any, cast
 
 import bpy
 import bpy.utils.previews
+from bpy.props import BoolProperty
 from bpy.types import AddonPreferences, UILayout
 
 from ..util.identity import DISPLAY_VERSION, PRODUCT_NAME
@@ -17,8 +18,22 @@ _registered = False
 logger = logging.getLogger(__name__)
 
 
+def _redraw_workbench(_preferences, context):
+    for window in context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+
+
 class OXALMCSTUDIO_AP_preferences(AddonPreferences):
     bl_idname = cast(str, __package__).rsplit(".", 1)[0]
+
+    workbench_auto_open: BoolProperty(
+        name="默认开启悬浮工作台",
+        description="选中角色时自动显示悬浮工作台。关闭后仍可按 Shift+Q 手动打开",
+        default=True,
+        update=_redraw_workbench,
+    )
 
     def draw(self, _context):
         layout = cast(UILayout, self.layout)
@@ -42,7 +57,13 @@ class OXALMCSTUDIO_AP_preferences(AddonPreferences):
             ("资产库：方块、物品、图片资产、材质包与生物（测试中）", "ASSET_MANAGER"),
         ):
             box.label(text=label, icon=cast(Any, icon))
+        layout.prop(self, "workbench_auto_open")
         layout.operator("wm.url_open", text="访问 OXAL 官网", icon="URL").url = WEBSITE
+
+
+def workbench_auto_open(context):
+    addon = context.preferences.addons.get(OXALMCSTUDIO_AP_preferences.bl_idname)
+    return addon is None or addon.preferences.workbench_auto_open
 
 
 def register():

@@ -11,7 +11,7 @@ from bpy.props import (
     IntProperty,
     StringProperty,
 )
-from bpy.types import Context, Event, Operator, Scene, ViewLayer, WindowManager
+from bpy.types import Context, Event, Object, Operator, Scene, ViewLayer, WindowManager
 
 from ..business.asset.assets import root_of
 from ..core.runtime import mutation_allowed
@@ -74,7 +74,8 @@ def _snapshot(context: Context, action, destination="", *, part="", enabled=Fals
                 selected = tuple({bone.id_data for bone in context.selected_pose_bones})
             targets = exclusion_targets(scene, selected)
         return {"action": action, "layer": cast(ViewLayer, context.view_layer).name, "targets": targets}
-    if action in {"CREATURE_BIND", "CREATURE_UNBIND", "CREATURE_STYLE", "CREATURE_REMOVE", "CREATURE_UPGRADE", "CREATURE_FACE_REPAIR"}:
+    if action in {"CREATURE_BIND", "CREATURE_UNBIND", "CREATURE_STYLE", "CREATURE_REMOVE",
+                  "CREATURE_UPGRADE", "CREATURE_FACE_REPAIR", "CREATURE_EYE_EMISSION"}:
         from ..business.asset.creatures import RIG, selected_instance
         from ..business.human import viewport_character_state
 
@@ -83,7 +84,7 @@ def _snapshot(context: Context, action, destination="", *, part="", enabled=Fals
         root = selected_instance(scene, context.selected_objects)
         if root is None:
             raise ValueError("请选中一个生物实例")
-        if action in {"CREATURE_REMOVE", "CREATURE_FACE_REPAIR"}:
+        if action in {"CREATURE_REMOVE", "CREATURE_FACE_REPAIR", "CREATURE_EYE_EMISSION"}:
             return {"action": action, "instance": root[INSTANCE]}
         if action == "CREATURE_UPGRADE":
             from ..util.resources import prepare_creation_options
@@ -390,6 +391,56 @@ class OXALMCSTUDIO_OT_asset_file(Operator):
         return {"FINISHED"}
 
 
+def _parent_depth(obj: Object) -> int:
+    depth = 0
+    parent = obj.parent
+    while parent is not None:
+        depth += 1
+        parent = parent.parent
+    return depth
+
+
+class OXALMCSTUDIO_OT_align_to_cursor(Operator):
+    bl_idname = "oxal_mc_studio.align_to_cursor"
+    bl_label = "对齐选中物体到 3D 游标"
+    bl_description = "点击：对齐位置和旋转\nAlt + 点击：仅对齐位置\nCtrl + 点击：仅对齐旋转"
+    bl_options = {"UNDO"}  # noqa: RUF012
+
+    mode: EnumProperty(
+        items=(("BOTH", "位置和旋转", ""), ("LOCATION", "仅位置", ""), ("ROTATION", "仅旋转", "")),
+        options={"HIDDEN", "SKIP_SAVE"},
+    )
+
+    @classmethod
+    def poll(cls, context: Context) -> bool:
+        return mutation_allowed() and context.mode == "OBJECT" and bool(context.selected_editable_objects)
+
+    def invoke(self, context: Context, event: Event) -> "set[OperatorReturnItems]":
+        self.mode = "LOCATION" if event.alt else "ROTATION" if event.ctrl else "BOTH"
+        return self.execute(context)
+
+    def execute(self, context: Context) -> "set[OperatorReturnItems]":
+        cursor = cast(Scene, context.scene).cursor
+        rotation = cursor.matrix.to_quaternion()
+        layer = cast(ViewLayer, context.view_layer)
+        # Capture world transforms before a selected parent can move its children.
+        objects = sorted(context.selected_editable_objects, key=_parent_depth)
+        targets = []
+        for obj in objects:
+            matrix = obj.matrix_world.copy()
+            position = matrix.translation
+            if self.mode != "LOCATION":
+                delta = rotation @ matrix.to_quaternion().inverted()
+                matrix = delta.to_matrix().to_4x4() @ matrix
+            matrix.translation = position if self.mode == "ROTATION" else cursor.location
+            targets.append((obj, matrix))
+        for obj, matrix in targets:
+            obj.matrix_world = matrix
+            if obj.children:
+                layer.update()
+        return {"FINISHED"}
+
+
 class OXALMCSTUDIO_OT_quick(Operator):
     bl_idname = "oxal_mc_studio.quick_tools"
     bl_label = "悬浮工作台"
@@ -409,6 +460,7 @@ class OXALMCSTUDIO_OT_quick(Operator):
     def execute(self, context: Any) -> "set[OperatorReturnItems]":
         from ..business.human import viewport_pose
         from ..module import human
+        from ..ui.preferences import workbench_auto_open
         from ..ui.workbench import selected_character
 
         wm = context.window_manager
@@ -421,7 +473,8 @@ class OXALMCSTUDIO_OT_quick(Operator):
         open_here = wm.blockloom_show_tools and wm.blockloom_workbench_region == identity and wm.blockloom_workbench_target == uid
         role = bool(target and (not open_here or wm.blockloom_workbench_page == "CHARACTER"))
         panel = viewport_pose.panel(target[1]) if role and target else "OPEN"
-        automatic = bool(role and not open_here and context.space_data.show_gizmo and panel == "OPEN")
+        automatic = bool(workbench_auto_open(context) and role and not open_here
+                         and context.space_data.show_gizmo and panel == "OPEN")
         collapsed = panel == "COLLAPSED" if role else wm.blockloom_workbench_collapsed
         def set_panel(value):
             if target and viewport_pose.panel(target[1]) != value:
@@ -614,12 +667,13 @@ class OXALMCSTUDIO_OT_quick_dismiss(Operator):
     @classmethod
     def poll(cls, context: Any):
         from ..business.human.viewport_pose import panel
+        from ..ui.preferences import workbench_auto_open
         from ..ui.workbench import selected_character
 
         wm = context.window_manager
         target = selected_character(context)
         return bool(context.area and context.area.type == "VIEW_3D" and context.region and
-                    ((target and panel(target[1]) != "CLOSED" and context.space_data.show_gizmo) or (wm.blockloom_show_tools and
+                    ((workbench_auto_open(context) and target and panel(target[1]) != "CLOSED" and context.space_data.show_gizmo) or (wm.blockloom_show_tools and
                      wm.blockloom_workbench_region == str(context.region.as_pointer()))))
 
     def execute(self, context: Any) -> "set[OperatorReturnItems]":
@@ -635,7 +689,7 @@ class OXALMCSTUDIO_OT_quick_dismiss(Operator):
         return cast(Any, bpy.ops).oxal_mc_studio.quick_tools(intent="CLOSE" if collapsed else "COLLAPSE")
 
 
-CLASSES = (OXALMCSTUDIO_OT_asset_action, OXALMCSTUDIO_OT_asset_file, OXALMCSTUDIO_OT_quick,
+CLASSES = (OXALMCSTUDIO_OT_asset_action, OXALMCSTUDIO_OT_asset_file, OXALMCSTUDIO_OT_align_to_cursor, OXALMCSTUDIO_OT_quick,
            OXALMCSTUDIO_OT_quick_move, OXALMCSTUDIO_OT_quick_character_action, OXALMCSTUDIO_OT_quick_dismiss)
 
 

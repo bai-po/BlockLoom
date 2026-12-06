@@ -34,11 +34,11 @@ if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import CollectionColorItems
 
 ROOT = Path(__file__).resolve().parents[2] / "asset" / "creature"
-LIBRARY = ROOT / "creatures_0_1_31.blend"
+LIBRARY = ROOT / "creatures_0_1_32.blend"
 CREATURE_ID = "blockloom.creature"
-CREATURE_SOURCE_VERSION = "0.1.31"
-CREATURE_VERSION = "0.1.36"
-CREATURE_REVISION = 16
+CREATURE_SOURCE_VERSION = "0.1.32"
+CREATURE_VERSION = "0.1.38"
+CREATURE_REVISION = 18
 RIG = "blockloom_creature_rig"
 
 
@@ -80,6 +80,10 @@ def display_name(name):
 
 
 def needs_upgrade(root):
+    if (root.get("blockloom_creature_version") == "0.1.37"
+            and root.get("blockloom_creature_asset_revision", 0) >= 17
+            and (rig := root.get(RIG)) and not rig.get("oxal_humanoid_armor_supported")):
+        return False
     return (root.get("blockloom_creature_version") != CREATURE_VERSION
             or root.get("blockloom_creature_asset_revision", 0) < CREATURE_REVISION)
 
@@ -135,7 +139,7 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         root = txn.append_collection(name)
         from . import creature_packs
         from .creature_parts import (
-            fit_baby_zombie_villager_shoulders,
+            fit_imported_limbs,
             use_double_sided_materials,
         )
         use_double_sided_materials(txn)
@@ -155,7 +159,7 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         if len(rigs) != 1 or root.get("blockloom_creature_version") != CREATURE_SOURCE_VERSION:
             raise ValueError("生物资源版本或骨架不匹配")
         rig = rigs[0]
-        fit_baby_zombie_villager_shoulders(txn, root.get("blockloom_creature_key"), tuple(root.all_objects))
+        fit_imported_limbs(txn, root.get("blockloom_creature_key"), tuple(root.all_objects))
         for key in (
             "oxal_humanoid_player_arms",
             "oxal_humanoid_armor_HEAD",
@@ -175,6 +179,11 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         root["blockloom_creature_version"] = CREATURE_VERSION
         root[RIG] = rig
         root["blockloom_creature_asset_revision"] = CREATURE_REVISION
+        if root.get("blockloom_parts_version") and rig.get("oxal_humanoid_armor_supported"):
+            from .creature_armor_fit import fit, initialize
+
+            initialize(rig)
+            fit(root, rig, tuple(root.all_objects), txn.track)
         # Compute the authored origin from local transforms even before the dependency graph sees the new collection.
         matrix = rig.matrix_basis.copy()
         child = rig
@@ -236,12 +245,17 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         parent.children.link(root)
         layer = resolve_view_layer(scene)
         layer.update()
+        from .asset_geometry import Creation
         from .creature_controls import ensure as ensure_creature_controls
+        from .creature_eye_emission import install as install_eye_emission
         from .creature_head_squish import ensure as ensure_head_squish
         from .creature_limb_styles import ensure_creature
         ensure_creature(root, rig, tuple(root.all_objects), txn.track)
         ensure_head_squish(root, rig, tuple(root.all_objects), txn.track, species=name.rsplit(" · ", 1)[-1])
         ensure_creature_controls(root, rig, tuple(root.all_objects), txn.track, species=name.rsplit(" · ", 1)[-1])
+        eye_tx = links.enter_context(Creation())
+        if install_eye_emission(eye_tx, root, proven=txn.owned):
+            txn.owned.update(eye_tx.ids)
         if source_rig is not None:
             from ..human.human_migrate_animation import copy_animation
 
@@ -265,6 +279,7 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
                     raise ValueError("生物骨架在当前视图层无法选中，已撤回导入")
             seal_owned(root, txn.owned, scene=scene)
             txn.commit()
+            eye_tx.finish_commit()
             if arm_txn is not None:
                 arm_txn.finish_commit()
             links.pop_all()
@@ -282,18 +297,23 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
 
 def _style(scene, root, rig, field, value):
     from ..human.human import _set_ankles
+    from ..human.human_back import object_mode
     from ..human.human_compat import LegacyHuman
     from ..human.human_compat_controls import _ankle_parents, _foot_value, apply
     from .asset_geometry import Creation
-    from .creature_parts import apply_option
+    from .creature_parts import ARM_SWITCH, apply_option
 
+    if field == "repair_armor_surfaces":
+        from .creature_armor_fit import repair
+
+        repair(root, rig)
+        return
     if field == "restore_robe_controls":
         from .creature_controls import restore_robe_controls
 
         restore_robe_controls(rig)
         return
     if field == "limb_style":
-        from ..human.human_back import object_mode
         from .limb_styles import STYLE
         from .segmented_limbs import apply_creature_style
         if type(value) is not int or value not in (0, 1, 2):
@@ -305,13 +325,20 @@ def _style(scene, root, rig, field, value):
         else:
             apply_creature_style(scene, root, rig, value)
         return
-    if field in {"arm_mode", "leg_mode", "name", "player_arms",
-                 "armor_ALL", "armor_HEAD", "armor_CHEST", "armor_LEGS", "armor_FEET"} and root.get("blockloom_parts_version"):
-        apply_option(scene, root, rig, field, value)
+    if field.startswith("armor_") or (field in {"arm_mode", "leg_mode", "name", "player_arms"}
+                                      and root.get("blockloom_parts_version")):
+        if bpy.context.mode == "POSE" and (field != "player_arms" or not rig.get(ARM_SWITCH)):
+            with object_mode(root, rig):
+                apply_option(scene, root, rig, field, value)
+        else:
+            apply_option(scene, root, rig, field, value)
+        if field == "leg_mode" and value == "OFFICIAL" and root.get("blockloom_creature_key") == "villager":
+            from .creature_controls import ensure_official_robe_clearance
+
+            ensure_official_robe_clearance(rig, (obj for obj in root.all_objects if owns(root, obj)))
         return
 
     if field in {"arm_mode", "leg_mode"}:
-        from ..human.human_back import object_mode
         from .segmented_limbs import sync_native_official_segmented
         key, modes = (
             ("blockloom_slim", ("WIDE", "SLIM"))
@@ -363,6 +390,10 @@ def edit(scene, options):
         raise ValueError("生物骨架不再属于此场景中的该实例")
     require_owned(root, (rig, rig.data))
     action = options["action"]
+    if action == "CREATURE_EYE_EMISSION":
+        from .creature_eye_emission import prepare
+
+        return {"message": prepare(scene, root)}
     if action == "CREATURE_FACE_REPAIR":
         if needs_upgrade(root):
             raise ValueError("请在生物资产库点击「更新所选生物资源」，以原生面控替换旧版附加表情")

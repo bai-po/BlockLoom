@@ -475,9 +475,6 @@ class OXALMCSTUDIO_PG_assets_ui(PropertyGroup):
     creature_styles_open: BoolProperty(name="样式与姿态", default=True, options={"SKIP_SAVE"})
     creature_binding_open: BoolProperty(name="物品绑定", options={"SKIP_SAVE"})
     creature_armor_open: BoolProperty(name="盔甲设置", options={"SKIP_SAVE"})
-    creature_armor_target: EnumProperty(name="盔甲部位", items=(
-        ("ALL", "全部", ""), ("HEAD", "头盔", ""), ("CHEST", "胸甲", ""),
-        ("LEGS", "护腿", ""), ("FEET", "靴子", "")), default="ALL", options={"SKIP_SAVE"})
     creature_open: BoolProperty(name="生物资产库（测试中）", update=_open_creature_catalog, options={"SKIP_SAVE"})
     creature_category: EnumProperty(name="分类", items=_creature_category_items, default=0,
                                     update=_open_creature_catalog, options={"SKIP_SAVE"})
@@ -659,6 +656,7 @@ def draw_creatures(layout, context, *, show_catalog=True):
         if needs_upgrade(root):
             label = "更新所选生物资源" if version == CREATURE_VERSION else "升级所选生物至 v" + CREATURE_VERSION
             _action(layout, label, "CREATURE_UPGRADE", "FILE_REFRESH")
+        _draw_creature_eye_emission(layout, root)
     for old in instances(context.scene):
         if not old.get("blockloom_parts_version") and not old.get("blockloom_native_creature"):
             row = layout.column(align=True)
@@ -674,7 +672,7 @@ def draw_creatures(layout, context, *, show_catalog=True):
     rig = root[RIG]
     styles = _section(layout.box(), state, "creature_styles_open")
     if styles is not None:
-        _draw_creature_styles(styles, state, root, rig)
+        _draw_creature_styles(styles, context, state, root, rig)
     binding = _section(layout.box(), state, "creature_binding_open")
     if binding is not None:
         binding.prop(state, "creature_wrist")
@@ -684,7 +682,26 @@ def draw_creatures(layout, context, *, show_catalog=True):
         _action(row, "解除", "CREATURE_UNBIND", "X")
 
 
-def _draw_creature_styles(layout, state, root, rig):
+def _draw_creature_eye_emission(layout, root):
+    from ..business.asset.creature_eye_emission import controls
+    from ..business.asset.creature_eye_regions import available
+    from ..business.human.human_state import EYE_EMISSION_CHANNELS
+
+    node = controls(root)
+    if node is None and not available(root):
+        return
+    glow = layout.box()
+    glow.label(text="眼睛自发光（亮度 0 时关闭）", icon="LIGHT")
+    if node is None:
+        _action(glow, "添加眼睛自发光控件", "CREATURE_EYE_EMISSION", "ADD")
+        return
+    for color, strength, _default in EYE_EMISSION_CHANNELS:
+        if color in node.inputs:
+            glow.prop(node.inputs[color], "default_value", text=color)
+            glow.prop(node.inputs[strength], "default_value", text=strength)
+
+
+def _draw_creature_styles(layout, context, state, root, rig):
     from ..business.asset.creature_parts import option_value
     from ..business.asset.limb_styles import STYLE, STYLE_LABELS
 
@@ -753,17 +770,67 @@ def _draw_creature_styles(layout, state, root, rig):
     if root.get("blockloom_parts_version") and rig.get("oxal_humanoid_armor_supported"):
         armor = _section(layout.box(), state, "creature_armor_open")
         if armor is not None:
-            armor.prop(state, "creature_armor_target")
-            field = "armor_" + state.creature_armor_target
-            targets = ("HEAD", "CHEST", "LEGS", "FEET") if state.creature_armor_target == "ALL" else (state.creature_armor_target,)
-            present_parts = [option_value(root, rig, "armor_" + part) for part in targets]
-            row = armor.row(align=True)
-            for adding, title, icon in ((False, "移除所选", "REMOVE"), (True, "添加所选", "ADD")):
-                col = row.column()
-                col.enabled = not all(present_parts) if adding else any(present_parts)
-                button = _action(col, title, "CREATURE_STYLE", icon)
-                button.creature_part = field
-                button.creature_enabled = adding
+            _draw_creature_armor(armor, context, root, rig)
+
+
+def _draw_creature_armor(layout, context, root, rig):
+    from ..business.asset.creature_armor_fit import (
+        CLEARANCE,
+        control,
+        needs_segment_knee,
+    )
+    from ..business.asset.creature_parts import (
+        needs_boot_reweight,
+        needs_raised_leg_binding,
+        option_value,
+    )
+    from ..business.asset.segmented_limbs import needs_knee_seam
+    from ..business.human.creature_armor import selected
+    from ..business.human.human_state import PARTS
+    from . import human
+
+    state = getattr(context.window_manager, human.STATE_PROPERTY)
+    layout.prop(state, "armor_target")
+    target = state.armor_target
+    targets = tuple(part.upper() for part in PARTS) if target == "ALL" else (target,)
+    equipped = [option_value(root, rig, "armor_" + part) for part in targets]
+    row = layout.row(align=True)
+    for adding, title, icon in ((False, "移除所选", "REMOVE"), (True, "添加所选", "ADD")):
+        col = row.column()
+        col.enabled = not all(equipped) if adding else any(equipped)
+        button = _action(col, title, "CREATURE_STYLE", icon)
+        button.creature_part = "armor_" + target
+        button.creature_enabled = adding
+
+    names = {"HEAD": "头盔", "CHEST": "胸甲", "LEGS": "护腿", "FEET": "靴子"}
+    needs_fit = any(
+        needs_knee_seam(rig, obj) or (
+            obj.type == "MESH" and obj.get("oxal_humanoid_armor_slot") in names
+            and (CLEARANCE not in obj.modifiers or needs_raised_leg_binding(obj)
+                 or needs_segment_knee(obj) or needs_boot_reweight(rig, obj))
+        )
+        for obj in root.all_objects
+    )
+    if needs_fit or any(control(part, "3d") not in rig for part in targets):
+        repair = _action(layout, "更新生物盔甲设置", "CREATURE_STYLE", "FILE_REFRESH")
+        repair.creature_part = "repair_armor_surfaces"
+    for offset in range(0, len(targets), 2):
+        row = layout.row(align=True)
+        for part in targets[offset:offset + 2]:
+            enabled = control(part, "3d")
+            if enabled not in rig:
+                continue
+            col = row.column(align=True)
+            col.prop(rig, f'["{enabled}"]', text=names[part] + " 3D")
+            if rig[enabled]:
+                col.prop(rig, f'["{control(part, "thickness")}"]', text="厚度")
+
+    material = layout.column()
+    material.enabled = any(equipped) and selected(context) == root
+    human._armor_material_controls(material, state)
+    row = material.row(align=True)
+    human._button(row, "一键附魔", "armor_enchant", "SHADING_RENDERED")
+    human._button(row, "移除附魔", "armor_unenchant", "X")
 
 
 def _draw_camera_facing(layout, root):

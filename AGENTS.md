@@ -87,6 +87,7 @@ Bus 不设置传输/执行 gate、被动回调隔离或主机生成器禁令；�
 - 在用户本机测试默认低负载：渲染不超过 64×64、1–4 采样、单帧，CPU 最多 2 线程，不并行启动多个渲染。不得为等待截图或输入而提高采样、分辨率或持续时间；超出此范围须先说明必要性和预计负载，并获得对应授权。详见项目 Skill 的测试约定。
 - 修改 Python 后检查 Ruff 和 Pyright；涉及注册时验证注册、注销和重复启用。
 - 本项目为多版本兼容插件，最低 Blender 4.5。按声明支持的各版本线分别执行真实扩展启用与运行回归；不得以手动调用 `register()` 替代安装启用验证。规范统一维护在 `$oxal-project` 和 `$oxal-bus`。
+- 骨架、控制器、四肢风格或盔甲绑定改动后的非线性动画（NLA）共享回归，统一使用仓库留存脚本 `.agents/skills/oxal-project/scripts/fox_nla_sharing_check.py` 与真实 FOX 源工程（`D:\codex\OXAL\输入\生物关键帧测试\FOX原生NLA互用验证\FOX原工程 · NLA.blend`），**必须输出完整帧段回放视频 `.mp4`**，严禁只交静态图或自造假动作；细则见 `$oxal-project` 与 `$blockloom-subagent-routing`。
 
 # 开发交付与热加载
 

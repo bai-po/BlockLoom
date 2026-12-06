@@ -11,9 +11,9 @@ import bpy
 
 from ...util.resources import VERSION
 
-CURRENT = "2.4.16"
+CURRENT = "2.4.18"
 LEGACY = "2.4.0"
-UNIFIED_VERSIONS = frozenset({"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16"})
+UNIFIED_VERSIONS = frozenset({"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16", "2.4.17", CURRENT})
 HEAD_HD_MARKER = "oxal_human_head_hd_uv_schema"
 DATA = Path(__file__).resolve().parents[2] / "asset/human"
 HEAD_SOURCE = "头部 · 八型单网格"
@@ -48,7 +48,9 @@ _PROFILES = {
     "2.4.13": NativeProfile("2.4.13", "baip人模2.4.13", "oxal_baipo_mc_body_2_4_13.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
     "2.4.14": NativeProfile("2.4.14", "baip人模2.4.14", "oxal_baipo_mc_body_2_4_14.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
     "2.4.15": NativeProfile("2.4.15", "baip人模2.4.14", "oxal_baipo_mc_body_2_4_14.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
-    CURRENT: NativeProfile(CURRENT, "baip人模2.4.14", "oxal_baipo_mc_body_2_4_14.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
+    "2.4.16": NativeProfile("2.4.16", "baip人模2.4.14", "oxal_baipo_mc_body_2_4_14.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
+    "2.4.17": NativeProfile("2.4.17", "baip人模2.4.17", "oxal_baipo_mc_body_2_4_17.blend", "oxal_armor_parts_2_4_17.blend", "ARMOR_2_4_17.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
+    CURRENT: NativeProfile(CURRENT, "baip人模2.4.18", "oxal_baipo_mc_body_2_4_18.blend", "oxal_armor_parts_2_4_17.blend", "ARMOR_2_4_17.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
 }
 
 

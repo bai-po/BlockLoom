@@ -1,11 +1,13 @@
 """Static rigid segmented-block limbs (zero runtime boolean/cap Geometry Nodes)."""
 
+import json
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, cast
 
+import bmesh
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 from ...util.geometry_nodes import get_input, set_input
 from ...util.ownership import (
@@ -27,8 +29,11 @@ _OLD_CAPTURE = "方块肢体 · 记录静置位置"
 _ASSETS = Path(__file__).resolve().parents[2] / "asset/creature"
 _CAP_REVISION = "blockloom_cap_revision"
 _SOURCE_NORMAL = "blockloom_segment_source_normal"
+_JOINT_CAP = "blockloom_joint_cap"
 SEG_MARK = "blockloom_segmented_mesh"
 SEG_OFFICIAL = "blockloom_segmented_official"
+NATIVE_MESH = "blockloom_native_segment_mesh"
+NATIVE_KIND = "blockloom_native_segment_kind"
 _LEGACY_BACKUP = "blockloom_continuous_backup"
 _LEGACY_CAPS = {
     "3dc9ccec792e2a765a6bde2e79ebdbd411543ee53eaaae4c855cc9c607d44e30",
@@ -48,6 +53,7 @@ _STRIP_MOD_PREFIXES = (
     "肘部截面绑定",
     "末影人 · 膝部与脚踝",
     "护腿 · ",
+    "靴子 3D · ",
 )
 
 
@@ -74,6 +80,11 @@ def _limb(obj):
         return "R", "arm"
     if name.startswith(("盔甲左腿", "盔甲右腿")):
         return ("L" if name.startswith("盔甲左腿") else "R"), "leg"
+    if name.startswith(("盔甲左脚", "盔甲右脚")):
+        from ..human.segmented_armor import uses_outward_relief
+
+        if uses_outward_relief(obj):
+            return ("L" if name.startswith("盔甲左脚") else "R"), "leg"
     if "官方" in name and name[:2] in {"L腿", "R腿"}:
         return name[0], "leg"
     if name.startswith(("L腿", "R腿")):
@@ -191,10 +202,12 @@ def _is_deform_or_strip_mod(mod):
 
 
 def _is_pre_armature_mod(mod):
+    from .creature_armor_fit import ARMORED_SKIN_FIT
+
     if mod.type == "BEVEL":
         return True
     if mod.type == "NODES" and mod.node_group:
-        if mod.name in {"人模二层 · 64/128像素", "3D二层 · 像素挤出", "GeometryNodes"}:
+        if mod.name in {"人模二层 · 64/128像素", "3D二层 · 像素挤出", "GeometryNodes", ARMORED_SKIN_FIT}:
             return True
         if mod.node_group.get("bp_second_layer_geometry"):
             return True
@@ -319,7 +332,243 @@ def _separate_flat_skin_shell(rig, obj, mesh, side, limb):
     mesh.update()
 
 
-def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, track, layer_plan, *, skin=False):
+def _omit_cut_faces(tree):
+    nodes = cast(Any, tree.nodes)
+    output = next(node for node in nodes if node.type == "GROUP_OUTPUT" and node.is_active_output)
+    mark = nodes.new("GeometryNodeInputNamedAttribute")
+    mark.data_type = "BOOLEAN"
+    mark.inputs["Name"].default_value = "blockloom_joint_cap"
+    cut = nodes.new("GeometryNodeDeleteGeometry")
+    cut.domain = "FACE"
+    tree.links.new(output.inputs[0].links[0].from_socket, cut.inputs["Geometry"])
+    tree.links.new(mark.outputs["Attribute"], cut.inputs["Selection"])
+    tree.links.new(cut.outputs["Geometry"], output.inputs[0])
+
+
+_CLOSED_CREATURE_KNEES = {
+    "baby_drowned", "drowned", "baby_zombie_villager", "frostbite",
+    "baby_frostbite", "parched", "baby_parched", "bogged",
+}
+
+
+_CUTOUT_KNEE_OVERLAYS = {"frostbite", "parched", "baby_parched"}
+
+
+def _finish_creature_knee_caps(mesh, to_joint, *, resample, cap_spacing):
+    """Close the painted shell with UVs from its own side walls."""
+    from mathutils.kdtree import KDTree
+
+    cap = mesh.attributes.get("blockloom_joint_cap")
+    upper = mesh.attributes.get("blockloom_segment_upper")
+    if cap is None or upper is None:
+        return
+    to_mesh = to_joint.inverted_safe()
+    layers = tuple(mesh.uv_layers)
+    if not layers:
+        return
+    for section in (False, True):
+        faces = [face for face in mesh.polygons if bool(upper.data[face.vertices[0]].value) == section]
+        caps = [face for face in faces if cap.data[face.index].value]
+        if not caps:
+            continue
+        donor_faces = []
+        images = {}
+        for face in faces:
+            if cap.data[face.index].value:
+                continue
+            uvs = [sum((layer.data[loop].uv for loop in face.loop_indices), Vector((0.0, 0.0)))
+                   / len(face.loop_indices) for layer in layers]
+            pixel = uvs[0]
+            if pixel.length_squared <= 1e-12:
+                continue
+            slot = face.material_index
+            if slot not in images:
+                images[slot] = _creature_image(mesh.materials[slot]) if slot < len(mesh.materials) else None
+            image = images[slot]
+            if image and image.channels == 4 and all(image.size):
+                width, height = image.size
+                x, y = int(pixel.x % 1 * width), int(pixel.y % 1 * height)
+                if image.pixels[(y * width + x) * 4 + 3] < 0.5:
+                    continue
+            donor_faces.append((face, uvs))
+        if not donor_faces:
+            continue
+        candidates = KDTree(len(donor_faces))
+        for i, (face, _) in enumerate(donor_faces):
+            candidates.insert(face.center, i)
+        candidates.balance()
+        for face in caps:
+            if not resample and any(layers[0].data[loop].uv.length_squared > 1e-12
+                                   for loop in face.loop_indices):
+                continue
+            _, index, _ = candidates.find(face.center)
+            sample, uvs = donor_faces[index]
+            face.material_index = sample.material_index
+            for layer, uv in zip(layers, uvs, strict=True):
+                if not resample and any(layer.data[loop].uv.length_squared > 1e-12 for loop in face.loop_indices):
+                    continue
+                for loop in face.loop_indices:
+                    layer.data[loop].uv = uv
+        # Separate the two shell caps along the joint axis so their flat
+        # interiors cannot overlap. Move their connected wall rims with them.
+        cut = {i for face in caps for i in face.vertices}
+        points = [to_joint @ mesh.vertices[i].co for i in cut]
+        width = max(p.x for p in points) - min(p.x for p in points)
+        lift = width * cap_spacing * (1 if section else -1)
+        offset = to_mesh.to_3x3() @ Vector((0.0, 0.0, lift))
+        for i in cut:
+            mesh.vertices[i].co += offset
+    mesh.update()
+
+
+def _remove_parched_wrap_caps(mesh, to_joint):
+    """Leave the hollow wrap open and keep the enclosed bone's pixel caps."""
+    edit = bmesh.new()
+    try:
+        edit.from_mesh(mesh)
+        cap = edit.faces.layers.bool.get("blockloom_joint_cap")
+        upper = edit.verts.layers.bool.get("blockloom_segment_upper")
+        if cap is None or upper is None:
+            return
+        wrap_caps = []
+        for section in (False, True):
+            pending = {face for face in edit.faces if face[cap] and bool(face.verts[0][upper]) == section}
+            islands = []
+            while pending:
+                faces = [pending.pop()]
+                for face in faces:
+                    for vert in face.verts:
+                        for neighbor in vert.link_faces:
+                            if neighbor in pending:
+                                pending.remove(neighbor)
+                                faces.append(neighbor)
+                points = [to_joint @ vert.co for face in faces for vert in face.verts]
+                bounds = (min(p.x for p in points), max(p.x for p in points),
+                          min(p.y for p in points), max(p.y for p in points))
+                islands.append((faces, bounds))
+
+            # The wrap's generated disc encloses the separate bone cap on
+            # the same cut plane. Keep the side walls and the bone's own UVs.
+            for faces, (left, right, front, back) in islands:
+                if any(left < x_min and right > x_max and front < y_min and back > y_max
+                       for _, (x_min, x_max, y_min, y_max) in islands):
+                    wrap_caps.extend(faces)
+        if wrap_caps:
+            bmesh.ops.delete(edit, geom=wrap_caps, context="FACES")
+            edit.to_mesh(mesh)
+            mesh.update()
+    finally:
+        edit.free()
+
+
+def _recess_armor_caps(mesh, to_joint, depth, *, cover_skin=False):
+    """Build a single armor collar face on each cut half."""
+    if not mesh.attributes.get("blockloom_joint_cap"):
+        return
+    edit = bmesh.new()
+    try:
+        edit.from_mesh(mesh)
+        cap = edit.faces.layers.bool.get("blockloom_joint_cap")
+        upper = edit.verts.layers.bool.get("blockloom_segment_upper")
+        if cap is None or upper is None:
+            return
+        to_mesh = to_joint.inverted_safe()
+        layers = tuple(edit.loops.layers.uv.values())
+        for section in (False, True):
+            faces = [face for face in edit.faces if face[cap] and all(bool(v[upper]) == section for v in face.verts)]
+            if not faces:
+                continue
+            points = [to_joint @ vert.co for face in faces for vert in face.verts]
+            low, high = [Vector(tuple(bound(p[i] for p in points) for i in range(3))) for bound in (min, max)]
+            center = (low + high) * 0.5
+            half = (high - low) * 0.5
+            sample = faces[0]
+            material = sample.material_index
+            normal = sample.normal.copy()
+            texture = [sample.loops[0][layer].uv.copy() for layer in layers]
+            rim = {vert for face in faces for vert in face.verts
+                   if any(not linked[cap] for linked in vert.link_faces)} if cover_skin else ()
+            # Replace the generated pixel disc with a single recessed quad.
+            # FACES removes the cap's interior vertices and keeps the side rim.
+            bmesh.ops.delete(edit, geom=faces, context="FACES")
+            offset = (-0.65 if section else 0.65) if cover_skin else (0.40 if section else -0.85)
+            z = center.z + depth * offset
+            for vert in rim:
+                if vert.is_valid:
+                    point = to_joint @ vert.co
+                    point.z = z
+                    vert.co = to_mesh @ point
+            verts = [edit.verts.new(to_mesh @ Vector((center.x + x * half.x, center.y + y * half.y, z)))
+                     for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            for vert in verts:
+                vert[upper] = section
+            face = edit.faces.new(verts)
+            face[cap] = True
+            face.material_index = material
+            face.normal_update()
+            if face.normal.dot(normal) < 0:
+                face.normal_flip()
+            for loop in face.loops:
+                for layer, uv in zip(layers, texture, strict=True):
+                    loop[layer].uv = uv
+        edit.to_mesh(mesh)
+        mesh.update()
+    finally:
+        edit.free()
+
+
+def needs_knee_seam(rig, obj):
+    from .creature_parts import _MEDIAL_CLEARANCE, native_villager_leg
+
+    return (obj.type == "MESH" and not obj.get(SEG_MARK)
+            and rig.get("资产ID") == "mob/villager" and native_villager_leg(obj)
+            and not obj.data.get(_MEDIAL_CLEARANCE))
+
+
+def repair_knee_seams(root, rig, transaction):
+    from .creature_parts import (
+        MESH_SIGNATURE,
+        mesh_signature,
+        separate_villager_inner_plane,
+    )
+
+    knees = [obj for obj in root.all_objects if needs_knee_seam(rig, obj)]
+    if not knees:
+        return
+    require_owned(root, (item for obj in knees for item in (obj, obj.data)))
+    for obj in knees:
+        mesh = obj.data
+        signature = obj.get(MESH_SIGNATURE)
+        if signature != mesh_signature(mesh) or mesh.shape_keys:
+            raise ValueError("村民腿部网格已编辑：" + obj.name)
+        obj.data = transaction.track(mesh.copy())
+        transaction.on_rollback(lambda obj=obj, mesh=mesh: setattr(obj, "data", mesh))
+        separate_villager_inner_plane(obj)
+        transaction.on_rollback(lambda obj=obj, old=signature: obj.__setitem__(MESH_SIGNATURE, old))
+        obj[MESH_SIGNATURE] = mesh_signature(obj.data)
+
+
+def _native_leg_mesh(obj, rig, side):
+    from .creature_parts import MESH_SIGNATURE, mesh_signature
+
+    template = obj[NATIVE_MESH]
+    kind = {"LEGS": "leggings", "FEET": "boots"}.get(obj.get("oxal_humanoid_armor_slot"), "skin")
+    groups = ([side + ".小腿IK"] if kind == "boots" else [side + ".大腿IK绑定", side + ".小腿IK"])
+    if (not isinstance(template, bpy.types.Mesh) or template.get(NATIVE_KIND) != kind
+            or json.loads(template.get("blockloom_native_segment_groups", "null")) != groups
+            or not all(rig.data.bones.get(name) and rig.data.bones[name].use_deform for name in groups)
+            or len(template.materials) != len(obj.material_slots)
+            or (kind == "leggings" and not template.attributes.get("blockloom_native_joint_face"))):
+        raise ValueError("生物原生分段部件不完整：" + obj.name)
+    keys = obj.data.shape_keys
+    animation = keys.animation_data if keys else None
+    if ((keys and len(keys.key_blocks) > 1) or (animation and (animation.action or animation.nla_tracks or animation.drivers))
+            or MESH_SIGNATURE in obj and obj[MESH_SIGNATURE] != mesh_signature(obj.data)):
+        raise ValueError("生物腿部网格或 UV 已编辑，无法切换原生分段部件：" + obj.name)
+    return template
+
+
+def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, track, layer_plan, *, skin=False, native=None):
     """Bake one limb object into a static rigid 2-bone (or 1-bone official) ARMATURE mesh."""
     if _is_part_official_leg(obj, limb):
         # Human L腿-官方 / R腿-官方 and 37 part-based creatures' 官方腿 are already single rigid 1-bone blocks.
@@ -333,19 +582,37 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
         return None
 
     old_mesh = obj.data
+    from ..human.human_armor import part_of
     from ..human.human_layer_resolution import (
         append_segment_cells,
         install_segment_adapter,
     )
+    from ..human.segmented_armor import uses_outward_relief
+
+    rigid_human_boot = part_of(obj) == "feet" and uses_outward_relief(obj)
+    human_armor_cap = bool(root and root.get("oxal_human_controls") and limb == "leg"
+                           and part_of(obj) == "legs" and uses_outward_relief(obj))
     new_mesh = None
     up_ids: list[int] = []
     lo_ids: list[int] = []
 
-    if official:
+    if native is not None:
+        new_mesh = native.copy()
+        # The rest mesh is editable per instance. Mesh copies preserve both deform
+        # group names and their indexed weights on every supported Blender version.
+        for i, slot in enumerate(obj.material_slots):
+            new_mesh.materials[i] = slot.material
+        bake_bevel = True
+    elif official or rigid_human_boot:
         # 4 native-official creatures (warden, iron_golem, copper_golem, creaking):
         # Single uncut rigid block bound 100% to L/R.小腿-官方版IK-绑定 (no sawtooth cut).
         new_mesh = old_mesh.copy()
-        up_ids = list(range(len(new_mesh.vertices)))
+        if rigid_human_boot:
+            up_bone = lo_bone
+            lo_ids = list(range(len(new_mesh.vertices)))
+            up_ids = lo_ids
+        else:
+            up_ids = list(range(len(new_mesh.vertices)))
         lo_ids = []
         bake_bevel = False
     else:
@@ -403,8 +670,28 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
             scene.collection.objects.unlink(ref)
             bpy.data.objects.remove(ref)
 
-        up_attr = new_mesh.attributes.get("blockloom_segment_upper")
         to_ref = (rig.matrix_world @ frame).inverted_safe() @ obj.matrix_world
+        if (root is not None and root.get("oxal_human_controls") and limb == "leg"
+                and obj.name.startswith(("盔甲左腿", "盔甲右腿"))):
+            # Set the cut plates behind the visible knee and boot rims before
+            # native pixel relief. The lower plate sits inside the boot cuff.
+            from ..human.human_state import PARAMETERS
+
+            depth = PARAMETERS["legs_thickness"][1] * (to_ref.to_3x3().transposed() @ Vector((0, 0, 1))).length
+            _recess_armor_caps(new_mesh, to_ref, depth, cover_skin=human_armor_cap)
+        part = str(obj.get("oxal_humanoid_part", ""))
+        if (root is not None and root.get("blockloom_creature_key") in _CLOSED_CREATURE_KNEES
+                and part in {"base/left_leg", "base/right_leg", "layer0/left_leg", "layer0/right_leg"}):
+            overlay = part.startswith("layer0/")
+            cutout = root.get("blockloom_creature_key") in _CUTOUT_KNEE_OVERLAYS
+            overlay_part = part.replace("base/", "layer0/")
+            has_overlay = not cutout and any(item.get("oxal_humanoid_part") == overlay_part for item in root.all_objects)
+            spacing = -0.0008 if overlay else (0.003 if has_overlay else 0.0)
+            if not overlay and root.get("blockloom_creature_key") in {"parched", "baby_parched"}:
+                _remove_parched_wrap_caps(new_mesh, to_ref)
+            else:
+                _finish_creature_knee_caps(new_mesh, to_ref, resample=overlay or cutout, cap_spacing=spacing)
+        up_attr = new_mesh.attributes.get("blockloom_segment_upper")
         if up_attr is not None and len(up_attr.data) == len(new_mesh.vertices):
             for idx, item in enumerate(up_attr.data):
                 if item.value:
@@ -418,7 +705,10 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
                     up_ids.append(idx)
                 else:
                     lo_ids.append(idx)
-        for attr_name in ("blockloom_segment_position", "blockloom_segment_upper", "blockloom_joint_cap"):
+        attributes = ("blockloom_segment_position", "blockloom_segment_upper")
+        if not human_armor_cap:
+            attributes = (*attributes, _JOINT_CAP)
+        for attr_name in attributes:
             if attr := new_mesh.attributes.get(attr_name):
                 new_mesh.attributes.remove(attr)
         if layer_plan is not None:
@@ -440,6 +730,8 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
     # Preserve world transform when reparenting off any limb lattice directly onto rig.
     world_mat = obj.matrix_world.copy()
     obj.data = new_mesh
+    if rigid_human_boot and new_mesh.shape_keys:
+        obj.shape_key_clear()
     if obj.parent != rig or obj.parent_type != "OBJECT":
         obj.parent = rig
         obj.parent_type = "OBJECT"
@@ -452,14 +744,26 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
             _remove_modifier_with_drivers(obj, mod)
 
     # Set clean rigid bone weights (1.0 upper / 1.0 lower).
-    obj.vertex_groups.clear()
-    vg_up = obj.vertex_groups.new(name=up_bone)
-    if up_ids:
-        vg_up.add(up_ids, 1.0, "REPLACE")
-    if lo_bone != up_bone:
-        vg_lo = obj.vertex_groups.new(name=lo_bone)
-        if lo_ids:
-            vg_lo.add(lo_ids, 1.0, "REPLACE")
+    if native is None:
+        obj.vertex_groups.clear()
+        vg_up = obj.vertex_groups.new(name=up_bone)
+        if up_ids:
+            vg_up.add(up_ids, 1.0, "REPLACE")
+        if lo_bone != up_bone:
+            vg_lo = obj.vertex_groups.new(name=lo_bone)
+            if lo_ids:
+                vg_lo.add(lo_ids, 1.0, "REPLACE")
+
+    armor_slot = obj.get("oxal_humanoid_armor_slot")
+    if (root is not None and root.get("blockloom_parts_version") and not official
+            and armor_slot in {"LEGS", "FEET"}):
+        from .creature_armor_fit import bind_segment_relief, fit_segment_clearance
+
+        if armor_slot == "FEET" and native is not None:
+            obj.vertex_groups.new(name=up_bone)
+        fit_segment_clearance(root, rig, obj)
+        bind_segment_relief(obj, track, rig=rig, side=side if armor_slot == "LEGS" else None,
+                            creature_key=root.get("blockloom_creature_key"))
 
     if layer_plan is not None:
         install_segment_adapter(root, obj, layer_plan[0], track, layer_plan[1])
@@ -467,14 +771,13 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
     arm = obj.modifiers.new("骨架", "ARMATURE")
     arm.object = rig
     arm.use_deform_preserve_volume = False
-
     # Place ARMATURE right after pre-armature rest modifiers (BEVEL / 3D 2nd layer / armor relief).
-    pre_count = sum(1 for m in obj.modifiers if m != arm and _is_pre_armature_mod(m))
-    if pre_count:
-        last_pre = max(i for i, m in enumerate(obj.modifiers) if m != arm and _is_pre_armature_mod(m))
-        obj.modifiers.move(obj.modifiers.find(arm.name), last_pre + 1)
-    else:
-        obj.modifiers.move(obj.modifiers.find(arm.name), 0)
+    from .creature_armor_fit import CLEARANCE
+
+    last_pre = max((i for i, m in enumerate(obj.modifiers) if m != arm and (
+        _is_pre_armature_mod(m) or (native is not None and m.name == CLEARANCE)
+    )), default=-1)
+    obj.modifiers.move(obj.modifiers.find(arm.name), last_pre + 1)
 
     obj[SEG_MARK] = True
     obj[SEG_OFFICIAL] = bool(official)
@@ -497,30 +800,95 @@ def _bake_one_limb(scene, root, rig, obj, side, limb, official, capture_tree, tr
     return new_mesh
 
 
+def _segment_creature_waist(root, obj, rig, track):
+    from .creature_armor_fit import bind_segment_relief, fit_segment_clearance
+    from .creature_parts import MESH_SIGNATURE, mesh_signature
+
+    # The shared waist shell is above both knees. It must follow the torso
+    # as one plate when the two upper legs move independently.
+    names = ("身体-绑定", "backbone_binding")
+    bone = rig.data.bones.get(names[0])
+    if (not bone or not bone.use_deform or obj.vertex_groups.get(names[0]) is None
+            or obj.data.shape_keys or obj.get(MESH_SIGNATURE) != mesh_signature(obj.data)):
+        raise ValueError("生物裤腰缺少刚性躯干权重：" + obj.name)
+    obj.data = obj.data.copy()
+    track(obj.data)
+    obj.vertex_groups.clear()
+    group = obj.vertex_groups.new(name=names[0])
+    group.add(list(range(len(obj.data.vertices))), 1.0, "REPLACE")
+    obj.vertex_groups.new(name=names[1])
+    fit_segment_clearance(root, rig, obj)
+    bind_segment_relief(obj, track, rig=rig)
+    obj[SEG_MARK] = True
+    obj[MESH_SIGNATURE] = mesh_signature(obj.data)
+
+
+def _remove_creaking_root_follow(root, obj, limb, official):
+    if limb != "leg" or official or root is None or root.get("blockloom_creature_key") != "creaking":
+        return
+    # The source modifier samples fixed foot vertices by index. The knee cut
+    # reorders them, so the armature alone must carry the roots with the shin.
+    mod = obj.modifiers.get("原皮根须 · 随脚底")
+    if mod and mod.type == "NODES":
+        _remove_modifier_with_drivers(obj, mod)
+
+
 def _convert_objects(scene, root, rig, objects, track):
     """Convert all eligible limb objects in `objects` to static rigid segmented meshes."""
     from ..human.human_armor import part_of
     from ..human.human_layer_resolution import segment_source
     from ..human.human_source import is_skin_material
+    from ..human.human_state import SOURCE_NAME
+    from .creature_parts import (
+        _BOOT_SHIN,
+        _OFFICIAL_LEG_ARMOR_CONSTRAINT,
+        _OFFICIAL_WEIGHTS,
+        SOCKET,
+        bind_leg_armor,
+        component_member_key,
+        leg_armor_role,
+    )
 
     targets = []
     human = root and root.get("oxal_human_controls")
+    creature_parts = root and root.get("blockloom_parts_version")
     has_native_official = "blockloom_official" in rig and not (root and root.get("blockloom_parts_version"))
     native_official = bool(rig.get("blockloom_official")) if has_native_official else False
     for obj in objects:
         if obj.type != "MESH" or obj.name.startswith("袍摆净空"):
             continue
-        role = _limb(obj)
+        # Section proxies are inputs to the curved armor cage. Baking them as
+        # visible limbs leaves that cage reading a segmented mesh on return.
+        if creature_parts and SOCKET in obj:
+            continue
+        slot = obj.get("oxal_humanoid_armor_slot")
+        if creature_parts:
+            if slot == "FEET" and rig.get("blockloom_official"):
+                continue
+            if slot == "LEGS" and component_member_key(obj) == "盔甲裤子":
+                if not rig.get("blockloom_official") and not obj.get(SEG_MARK):
+                    _segment_creature_waist(root, obj, rig, track)
+                continue
+        armor_side = leg_armor_role(obj) if creature_parts else None
+        role = (armor_side, "leg") if armor_side else _limb(obj)
         if not role:
             continue
         side, limb = role
-        is_off = _is_part_official_leg(obj, limb) or (limb == "leg" and native_official)
+        is_off = (_is_part_official_leg(obj, limb) or (limb == "leg" and native_official)
+                  or bool(armor_side and rig.get("blockloom_official")))
         if obj.get(SEG_MARK) and bool(obj.get(SEG_OFFICIAL)) == bool(is_off):
+            _remove_creaking_root_follow(root, obj, limb, is_off)
+            if creature_parts and slot == "FEET" and len(obj.vertex_groups) == 1 and obj.data.get(NATIVE_KIND) == "boots":
+                from .creature_armor_fit import bind_segment_relief
+
+                obj.vertex_groups.new(name=side + ".大腿IK绑定")
+                bind_segment_relief(obj, track, rig=rig)
             continue
         plan = segment_source(root, obj) if human and not is_off else None
         skin = (human and not is_off and part_of(obj) is None and obj.material_slots
                 and all(slot.material and is_skin_material(slot.material) for slot in obj.material_slots))
-        targets.append((obj, side, limb, is_off, plan, bool(skin)))
+        native = _native_leg_mesh(obj, rig, side) if creature_parts and not is_off and NATIVE_MESH in obj else None
+        targets.append((obj, side, limb, is_off, plan, bool(skin), native))
 
     if not targets:
         _prune_unused_limb_lattices(root)
@@ -528,17 +896,57 @@ def _convert_objects(scene, root, rig, objects, track):
 
     layer = resolve_view_layer(scene, require_active=True)
     capture_trees = {}
+    covered_layers = []
     prev_pose = rig.data.pose_position
     rig.data.pose_position = "REST"
     try:
+        for obj, *_ in targets:
+            if not obj.hide_viewport or not obj.animation_data:
+                continue
+            curve = obj.animation_data.drivers.find("hide_viewport")
+            if curve and not curve.mute and curve.driver.variables.get("boots"):
+                covered_layers.append((obj, curve))
+                curve.mute = True
+                obj.hide_viewport = False
         layer.update()
-        for obj, side, limb, is_off, plan, skin in targets:
-            if not is_off and skin not in capture_trees:
-                capture_trees[skin] = tree = _load_temp_capture()
+        for obj, side, limb, is_off, plan, skin, native in targets:
+            outer_leg = limb == "leg" and (
+                obj.get("oxal_humanoid_part") in {"layer0/left_leg", "layer0/right_leg"}
+                or (skin and str(obj.get(SOURCE_NAME, obj.name)).split(".", 1)[0] in {"L腿二层", "R腿二层"})
+            )
+            # Most cutout overlays need only their authored side faces. The
+            # fitted shells have their own spaced and textured joint closures.
+            key = root.get("blockloom_creature_key") if creature_parts else None
+            fitted_leg = key in _CLOSED_CREATURE_KNEES and key not in _CUTOUT_KNEE_OVERLAYS
+            omit_caps = (outer_leg and not fitted_leg) or bool(
+                creature_parts and obj.get("oxal_humanoid_armor_slot") == "FEET")
+            capture_key = (skin, omit_caps)
+            if not is_off and native is None and capture_key not in capture_trees:
+                capture_trees[capture_key] = tree = _load_temp_capture()
                 if skin:
                     _preserve_skin_winding(tree)
-            _bake_one_limb(scene, root, rig, obj, side, limb, is_off, capture_trees.get(skin), track, plan, skin=skin)
+                if omit_caps:
+                    _omit_cut_faces(tree)
+            baked = _bake_one_limb(scene, root, rig, obj, side, limb, is_off, capture_trees.get(capture_key), track,
+                                   plan, skin=skin, native=native)
+            if baked:
+                _remove_creaking_root_follow(root, obj, limb, is_off)
+            if baked and creature_parts and (armor_side := leg_armor_role(obj)):
+                obj.pop(_BOOT_SHIN, None)
+                obj.pop(_OFFICIAL_WEIGHTS, None)
+                # A4/A5 used a whole-object constraint while the lattice was
+                # muted. The new weights already reproduce that transform.
+                legacy = obj.constraints.get(_OFFICIAL_LEG_ARMOR_CONSTRAINT)
+                if legacy:
+                    obj.driver_remove(legacy.path_from_id("influence"))
+                    obj.constraints.remove(legacy)
+                with ExitStack() as rollback:
+                    bind_leg_armor(rig, obj, armor_side, rollback, track)
+                    rollback.pop_all()
     finally:
+        for obj, curve in covered_layers:
+            obj.hide_viewport = True
+            curve.mute = False
         rig.data.pose_position = prev_pose
         for capture_tree in capture_trees.values():
             bpy.data.node_groups.remove(capture_tree)
@@ -588,10 +996,18 @@ def _restore_human_continuous(scene, root, rig):
         _name,
         _restore_materials,
     )
-    from ..human.human_source import armor_path, body_path, model_version, root_name
+    from ..human.human_source import (
+        CURRENT,
+        armor_path,
+        body_path,
+        model_version,
+        root_name,
+    )
     from ..human.human_state import ARMS, LEGS, OWNER, SOURCE_NAME, key
+    from ..human.native_ankle import ANKLE_CAGES
     from ..outline.outline_native import MARK as NATIVE_OUTLINE_MARK
     from .asset_geometry import Creation
+    from .creature_armor_fit import _OUTWARD_RELIEF
     from .limb_styles import ensure as ensure_limb_styles
 
     segmented_objs = [o for o in root.all_objects if o.type == "MESH" and o.get(SEG_MARK)]
@@ -679,7 +1095,7 @@ def _restore_human_continuous(scene, root, rig):
         current = {
             (type(i), _name(i)): i
             for i in owned_ids(root)
-            if i not in outgoing and not i.get(NATIVE_OUTLINE_MARK)
+            if i not in outgoing and not i.get(NATIVE_OUTLINE_MARK) and not i.get(_OUTWARD_RELIEF)
         }
 
         def identity_name(name):
@@ -723,7 +1139,8 @@ def _restore_human_continuous(scene, root, rig):
                 rec = armor_materials.get(source_identity(obj))
                 if rec is not None:
                     _restore_materials(obj, rec)
-                initialize_geometry(obj, leg_rig=rig if model_uses_leg_plates(root) else None)
+                initialize_geometry(obj, leg_rig=rig if model_uses_leg_plates(root) else None,
+                                    track=tx.track if model_version(root) == CURRENT else None)
 
         kept = set(incoming)
         refs = bpy.data.user_map(subset=tuple(tx.owned))
@@ -756,7 +1173,11 @@ def _restore_human_continuous(scene, root, rig):
             prepare_layer_resolution(features, root, incoming, skin, fresh_ids=tx.owned)
 
         # Set up continuous limb lattices (knee & arm rigs) for style 0/1
-        ensure_limb_styles(rig, objects=incoming, track=tx.track)
+        # The ankle cages survive segmentation. Reuse the owned cages when
+        # rebinding the restored legs so each side retains one native target.
+        ankles = {obj for name, obj in existing_lattices.items() if name in ANKLE_CAGES and obj.parent == rig}
+        require_owned(root, ankles)
+        ensure_limb_styles(rig, objects=incoming | ankles, track=tx.track)
         seal_owned(root, tx.owned, scene=scene)
         refresh_outline(features, root, incoming)
         for obj in incoming:
@@ -850,8 +1271,41 @@ def _restore_missing_creature_lattices(root, rig, staged_col, source_rig_obj):
     return restored
 
 
+def segmented_creature_proxies(root):
+    from .creature_parts import SOCKET
+
+    return {obj[SOCKET]: obj for obj in root.objects
+            if obj.type == "MESH" and SOCKET in obj and obj.get(SEG_MARK)}
+
+
+def _prepare_creature_proxy_restores(scene, root, rig, staged):
+    from .creature_parts import SOCKET
+
+    proxies = segmented_creature_proxies(root)
+    if not proxies:
+        return ()
+    require_owned(root, (*proxies.values(), *(obj.data for obj in proxies.values())))
+    require_no_external_users(scene, root, proxies.values())
+    sources = {obj[SOCKET]: obj for obj in staged.all_objects if obj.type == "MESH" and SOCKET in obj}
+    cages = {obj[SOCKET]: obj for obj in root.objects if obj.type == "LATTICE" and SOCKET in obj}
+    restores = []
+    for socket, obj in proxies.items():
+        source = sources.get(socket)
+        native = source.modifiers[0] if source and len(source.modifiers) == 1 else None
+        baked = obj.modifiers.get("骨架")
+        animation = obj.animation_data
+        if (source is None or not isinstance(native, bpy.types.LatticeModifier) or not native.object or native.vertex_group
+                or not isinstance(baked, bpy.types.ArmatureModifier) or baked.object != rig
+                or obj.parent != rig or len(obj.modifiers) != 1
+                or (animation and (animation.action or animation.nla_tracks or animation.drivers))
+                or not obj.data.get(SEG_MARK) or not (cage := cages.get(native.object.get(SOCKET)))):
+            raise ValueError("生物截面代理已修改，无法恢复原生晶格：" + obj.name)
+        restores.append((obj, source.data, baked, cage, native.name, native.strength))
+    return restores
+
+
 def ensure_creature_sockets(scene, root, rig):
-    """Restore any pruned SOCKET limb lattices before creature_parts appends new components."""
+    """Restore the authored deformation inputs before appending creature parts."""
     from . import creatures
 
     if not root.get("blockloom_parts_version"):
@@ -863,9 +1317,10 @@ def ensure_creature_sockets(scene, root, rig):
         staged = txn.append_collection(source_col_name)
         src_rig = next(o for o in staged.all_objects if o.type == "ARMATURE")
         restored = _restore_missing_creature_lattices(root, rig, staged, src_rig)
-        if not restored:
+        proxies = _prepare_creature_proxy_restores(scene, root, rig, staged)
+        if not restored and not proxies:
             return
-        keep = set(restored)
+        keep = {*restored, *(mesh for _, mesh, *_ in proxies)}
         refs = bpy.data.user_map(subset=tuple(txn.owned))
         while True:
             linked = {i for i, u in refs.items() if any(x in keep for x in u)}
@@ -875,7 +1330,19 @@ def ensure_creature_sockets(scene, root, rig):
         txn.remove(txn.owned - keep)
         txn.prepare_commit()
         seal_owned(root, txn.owned, scene=scene)
+        for obj, mesh, baked, cage, name, strength in proxies:
+            # Keep the proxy object so existing Object Info sockets still address
+            # the exact same ID after its authored mesh and lattice are restored.
+            lattice = obj.modifiers.new(name, "LATTICE")
+            lattice.object, lattice.strength = cage, strength
+            obj.modifiers.remove(baked)
+            obj.vertex_groups.clear()
+            obj.data = mesh
+            for prop in (SEG_MARK, SEG_OFFICIAL, "blockloom_limb_role"):
+                obj.pop(prop, None)
         txn.finish_commit()
+    if proxies:
+        prune_owned(root)
 
 
 def _restore_creature_continuous(scene, root, rig):
@@ -887,8 +1354,13 @@ def _restore_creature_continuous(scene, root, rig):
         creatures,
     )
     from .creature_parts import (
+        _BOOT_SHIN,
+        ARM_SWITCH,
+        LEG_ARMOR_MEMBERS,
         _append,
         _components,
+        component_member_key,
+        fit_leg_armor,
         use_double_sided_materials,
     )
 
@@ -909,16 +1381,16 @@ def _restore_creature_continuous(scene, root, rig):
         parts = _components(root)
         affected_tokens = []
         for token, group in parts.items():
-            if any(o in segmented_objs for o in group.objects):
+            if any(o in segmented_objs or _BOOT_SHIN in o for o in group.objects):
                 affected_tokens.append(token)
         if not affected_tokens:
             return
         outgoing_groups = [parts[t] for t in affected_tokens]
         outgoing_objs = {o for g in outgoing_groups for o in g.objects}
         old_mats = {
-            o.get("oxal_humanoid_part"): [s.material for s in o.material_slots]
+            key: [s.material for s in o.material_slots]
             for o in outgoing_objs
-            if o.type == "MESH" and o.get("oxal_humanoid_part")
+            if o.type == "MESH" and (key := component_member_key(o)) is not None
         }
 
         ensure_creature_sockets(scene, root, rig)
@@ -929,7 +1401,7 @@ def _restore_creature_continuous(scene, root, rig):
                 txn = stack.enter_context(AppendTransaction(creatures.LIBRARY))
                 group = _append(txn, root, creature_key, token)
                 for obj in group.objects:
-                    mats = old_mats.get(obj.get("oxal_humanoid_part"))
+                    mats = old_mats.get(component_member_key(obj))
                     if mats and obj.type == "MESH" and len(mats) == len(obj.material_slots):
                         for slot, mat in zip(obj.material_slots, mats):
                             slot.material = mat
@@ -938,6 +1410,10 @@ def _restore_creature_continuous(scene, root, rig):
             for txn, group in staged_groups:
                 root.children.link(group)
                 creature_limb_styles.ensure_creature(root, rig, tuple(group.objects), txn.track)
+                if group.get("blockloom_component") in LEG_ARMOR_MEMBERS:
+                    with ExitStack() as rollback:
+                        fit_leg_armor(rig, group, rollback, txn.track)
+                        rollback.pop_all()
                 txn.prune_unused()
                 txn.prepare_commit()
                 seal_owned(root, txn.owned, scene=scene)
@@ -950,7 +1426,8 @@ def _restore_creature_continuous(scene, root, rig):
             bpy.data.batch_remove(ids=tuple(retire))
             for txn, _ in staged_groups:
                 txn.finish_commit()
-        creature_controls.ensure(root, rig, tuple(root.all_objects), lambda _x: None)
+        if rig.get(ARM_SWITCH):
+            creature_controls.wire_arm_part_drivers(root, rig)
         prune_owned(root)
         return
 
@@ -1054,6 +1531,8 @@ def apply_human_style(scene, root, rig, style: int):
 
     prev = int(rig.get(STYLE, 0))
     if style == 2:
+        if root.get("blockloom_parts_version") and segmented_creature_proxies(root):
+            ensure_creature_sockets(scene, root, rig)
         rig[STYLE] = 2
         created = []
         try:
@@ -1084,26 +1563,30 @@ def apply_human_style(scene, root, rig, style: int):
 
 def apply_creature_style(scene, root, rig, style: int):
     """Switch a creature instance between curved (0), square (1), and static segmented (2)."""
+    from .asset_geometry import Creation
     from .creature_limb_styles import ensure_creature
+    from .creature_parts import repair_native_boots
 
+    repair_native_boots(scene, root, rig)
     prev = int(rig.get(STYLE, 0))
-    if style == 2:
-        rig[STYLE] = 2
-        created = []
-        _convert_objects(scene, root, rig, tuple(root.all_objects), created.append)
-        if created:
-            seal_owned(root, created, scene=scene)
-        rig.update_tag()
-        return
-
-    rig[STYLE] = style
-    if prev == 2 or any(o.type == "MESH" and o.get(SEG_MARK) for o in root.all_objects):
-        _restore_creature_continuous(scene, root, rig)
-    else:
-        created = []
-        ensure_creature(root, rig, tuple(root.all_objects), created.append)
-        if created:
-            seal_owned(root, created, scene=scene)
+    with Creation() as repair, ExitStack() as rollback:
+        rollback.callback(rig.__setitem__, STYLE, prev)
+        rig[STYLE] = style
+        if style != 2 and (prev == 2 or any(o.type == "MESH" and o.get(SEG_MARK) for o in root.all_objects)):
+            _restore_creature_continuous(scene, root, rig)
+        else:
+            created = []
+            if style == 2:
+                if prev == 2:
+                    repair_knee_seams(root, rig, repair)
+                _convert_objects(scene, root, rig, tuple(root.all_objects), created.append)
+            else:
+                ensure_creature(root, rig, tuple(root.all_objects), created.append)
+            if created:
+                seal_owned(root, created, scene=scene)
+        if repair.ids:
+            repair.commit(root)
+        rollback.pop_all()
     rig.update_tag()
 
 

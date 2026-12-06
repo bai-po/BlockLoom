@@ -1930,7 +1930,8 @@ def execute(scene_uid: int, options):
     if action in stylized.ACTIONS:
         from ..outline import compositor
         return compositor.apply(scene, options)
-    if action in {"CREATURE_BIND", "CREATURE_UNBIND", "CREATURE_STYLE", "CREATURE_REMOVE", "CREATURE_UPGRADE", "CREATURE_FACE_REPAIR"}:
+    if action in {"CREATURE_BIND", "CREATURE_UNBIND", "CREATURE_STYLE", "CREATURE_REMOVE",
+                  "CREATURE_UPGRADE", "CREATURE_FACE_REPAIR", "CREATURE_EYE_EMISSION"}:
         from . import creatures
         return creatures.edit(scene, options)
     if action == "CREATURE_IMPORT":

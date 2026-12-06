@@ -10,6 +10,7 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d
 from ..core.runtime import mutation_allowed
 from . import assets, workbench_character
 from . import workbench_card as card
+from .preferences import workbench_auto_open
 
 _BUTTON_KEYMAP = "BlockLoom Workbench Buttons"
 
@@ -29,6 +30,7 @@ class OXALMCSTUDIO_PT_quick_tools(Panel):
         layout.operator(
             "oxal_mc_studio.asset_file", text="导入图片资产", icon="IMAGE_DATA"
         ).action = "IMAGE"
+        layout.operator("oxal_mc_studio.align_to_cursor", icon="PIVOT_CURSOR")
         assets.draw_compositor(layout, context.scene)
         row = layout.row(align=True)
         row.popover(panel="OXALMCSTUDIO_PT_quick_character", text="角色功能")
@@ -77,6 +79,7 @@ class OXALMCSTUDIO_PT_quick_character(Panel):
                             row.operator("oxal_mc_studio.quick_character_action", text=text).action = names[part]
         else:
             layout.operator("oxal_mc_studio.import_human", text="导入人模", icon="IMPORT")
+            layout.operator("oxal_mc_studio.import_human", text="游标导入人模", icon="PIVOT_CURSOR").at_cursor = True
         layout.popover(panel="OXALMCSTUDIO_PT_quick_tools", text="其他功能")
 
 
@@ -89,6 +92,7 @@ def _character_buttons():
 def _sections(context, page, target=None):
     if page == "TOOLS":
         return (
+            ("3D 游标", (((card.ALIGN_CURSOR, "对齐选中物体到游标"),),)),
             ("图片资产", (((card.IMAGE, "导入图片资产…"),),)),
             ("合成器", (((card.GLOW, "一键辉光"), (card.OUTLINE, "启用描边")),
                       ((card.EXCLUDE, "排除所选"), (card.RESTORE, "恢复所选")),
@@ -105,7 +109,7 @@ def _sections(context, page, target=None):
         )
     if target:
         return workbench_character.sections(context, target)
-    return (("白珀人模", (((card.IMPORT, "导入人模"),),)),)
+    return (("白珀人模", (((card.IMPORT, "原点导入"), (card.IMPORT_CURSOR, "游标导入")),)),)
 
 
 def selected_character(context):
@@ -129,8 +133,9 @@ def character_interactive(context):
     wm = context.window_manager
     if not target or not context.space_data.show_gizmo or panel(target[1]) != "OPEN":
         return False
-    return not explicitly_open(context, target) or (
-        wm.blockloom_workbench_page == "CHARACTER")
+    if explicitly_open(context, target):
+        return wm.blockloom_workbench_page == "CHARACTER"
+    return workbench_auto_open(context)
 
 
 def over_character_card(context, xy):
@@ -167,7 +172,7 @@ def card_layout(context, *, origin=None):
     target = selected_character(context)
     opened = explicitly_open(context, target)
     follow = character_anchor(context, target)
-    if not opened and (target is None or follow is None):
+    if not opened and (target is None or follow is None or not workbench_auto_open(context)):
         return 1.0, []
     page = wm.blockloom_workbench_page if opened else "CHARACTER"
     role_page = page == "CHARACTER" and target is not None
@@ -207,7 +212,9 @@ class OXALMCSTUDIO_GGT_workbench(GizmoGroup):
         from ..business.human.viewport_pose import panel
 
         target = selected_character(context)
-        return explicitly_open(context, target) or bool(target and panel(target[1]) != "CLOSED")
+        return explicitly_open(context, target) or bool(
+            workbench_auto_open(context) and target and panel(target[1]) != "CLOSED"
+        )
 
     @classmethod
     def setup_keymap(cls, keyconfig):
@@ -216,7 +223,7 @@ class OXALMCSTUDIO_GGT_workbench(GizmoGroup):
         if not keymap.keymap_items.get("oxal_mc_studio.quick_move"):
             keymap.keymap_items.new("oxal_mc_studio.quick_move", "LEFTMOUSE", "PRESS")
         if not keymap.keymap_items.get("gizmogroup.gizmo_tweak"):
-            keymap.keymap_items.new("gizmogroup.gizmo_tweak", "LEFTMOUSE", "CLICK")
+            keymap.keymap_items.new("gizmogroup.gizmo_tweak", "LEFTMOUSE", "CLICK", any=True)
         return keymap
 
     def setup(self, context):
@@ -236,6 +243,8 @@ class OXALMCSTUDIO_GGT_workbench(GizmoGroup):
             surface.target_set_operator("oxal_mc_studio.asset_action", index=index).action = action
         surface.target_set_operator("oxal_mc_studio.asset_file", index=card.IMAGE).action = "IMAGE"
         surface.target_set_operator("oxal_mc_studio.import_human", index=card.IMPORT)
+        surface.target_set_operator("oxal_mc_studio.import_human", index=card.IMPORT_CURSOR).at_cursor = True
+        surface.target_set_operator("oxal_mc_studio.align_to_cursor", index=card.ALIGN_CURSOR)
         for index, action in ((card.KEY, "KEY"), (card.AUTO, "AUTO")):
             surface.target_set_operator("oxal_mc_studio.viewport_pose", index=index).action = action
         for index, name in _character_buttons():

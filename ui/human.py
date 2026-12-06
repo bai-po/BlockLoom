@@ -1,9 +1,11 @@
 """Native human panel; persistent controls belong to the selected instance."""
 
 import json
+from array import array
 from typing import Any, ClassVar, cast
 
 import bpy
+import bpy.utils.previews
 from bpy.props import (
     CollectionProperty,
     EnumProperty,
@@ -15,15 +17,24 @@ from bpy.props import (
 from bpy.types import Image, Menu, PropertyGroup, Scene, UIList
 
 from ..business.asset.limb_styles import STYLE, STYLE_IDS, STYLE_LABELS
+from ..business.human import human_eye_emission
 from ..business.human.human import builtin_skins, parameter_owner, resolve_human, rig_of
-from ..business.human.human_source import CURRENT, model_version
-from ..business.human.human_state import MATERIALS, PARAMETERS, PARTS, PATTERNS, path
+from ..business.human.human_source import CURRENT, UNIFIED_VERSIONS, model_version
+from ..business.human.human_state import (
+    EYE_EMISSION_CHANNELS,
+    MATERIALS,
+    PARAMETERS,
+    PARTS,
+    PATTERNS,
+    path,
+)
 from ..core.runtime import mutation_allowed
 from ..module import human as human_module
 from ..util.resources import INSTANCE
 from . import character_wrist, common, instances
 
 STATE_PROPERTY = "oxal_mc_studio_human_ui"
+_skin_previews = None
 FIELDS = {
     "functions_open": ("人模功能", False), "armor_open": ("盔甲设置", False),
     "layer_open": ("3D二层设置", False), "back_open": ("披风与鞘翅设置", False),
@@ -51,11 +62,57 @@ for _name in ("name_enabled", "leg_fixed", "foot_fixed"):
 class OXALMCSTUDIO_PG_human_file(PropertyGroup):
     label: StringProperty(options={"SKIP_SAVE"})
     filepath: StringProperty(options={"SKIP_SAVE"})
+    preview_icon: IntProperty(options={"SKIP_SAVE"})
 
 
 class OXALMCSTUDIO_UL_human_files(UIList):
     def draw_item(self, context: Any, layout: Any, data: Any, item: Any, icon: Any, active_data: Any, active_property: Any, index: int | None = 0, flt_flag: int | None = 0) -> None:
-        layout.label(text=item.label, icon="IMAGE_DATA")
+        layout.label(text=item.label, icon="NONE" if item.preview_icon else "IMAGE_DATA",
+                     icon_value=item.preview_icon)
+
+
+def _skin_face_pixels(filepath: str) -> tuple[int, array]:
+    image = bpy.data.images.load(filepath, check_existing=False)
+    try:
+        width, height = image.size
+        if (width, height) not in {(64, 64), (128, 128)} or not image.has_data:
+            raise ValueError("Invalid skin preview dimensions")
+        pixels = array("f", [0.0]) * (width * height * 4)
+        cast(Any, image.pixels).foreach_get(pixels)
+    finally:
+        bpy.data.images.remove(image)
+    side = width // 8
+    face = array("i")
+    # Blender stores bottom-up RGBA. The face and hat fronts share the same rows.
+    for y in range(height - 2 * side, height - side):
+        for x in range(side, 2 * side):
+            base = (y * width + x) * 4
+            hat = base + 4 * side * 4
+            alpha = pixels[hat + 3]
+            under = pixels[base + 3] * (1.0 - alpha)
+            opacity = alpha + under
+            rgb = [(pixels[hat + i] * alpha + pixels[base + i] * under) / opacity
+                   if opacity else 0.0 for i in range(3)]
+            face.frombytes(bytes(round(c * 255) for c in (*rgb, opacity)))
+    return side, face
+
+
+def refresh_skin_previews(paths: Any) -> dict[str, int]:
+    global _skin_previews
+    if _skin_previews is None:
+        _skin_previews = bpy.utils.previews.new()
+    _skin_previews.clear()
+    icons = {}
+    for filepath in paths:
+        try:
+            side, pixels = _skin_face_pixels(filepath)
+        except (RuntimeError, ValueError):
+            continue
+        preview = cast(Any, _skin_previews.new(filepath))
+        preview.icon_size = (side, side)
+        preview.icon_pixels = pixels
+        icons[filepath] = preview.icon_id
+    return icons
 
 
 class OXALMCSTUDIO_PG_human_ui(PropertyGroup):
@@ -438,8 +495,57 @@ def _compat_draw(ui: common.UI, box: Any, target: Any) -> None:
         skin.label(text="沿用原网格与 UV；不转换旧头型", icon="INFO")
 
 
+def _armor_material_controls(layout, state):
+    layout.prop(state, "armor_material")
+    layout.prop(state, "armor_pattern")
+    if state.armor_material == "0":
+        layout.prop(state, "leather_color")
+    if state.armor_pattern != "0":
+        layout.prop(state, "trim_color")
+    _button(layout, "应用材质与纹饰到所选部位", "armor_apply", "CHECKMARK")
+
+
+def _draw_creature_armor(ui, box, creature):
+    from ..business.asset.creature_parts import option_value
+    from ..business.asset.creatures import RIG
+
+    armor = ui.section(box, "armor_open", "SHADING_RENDERED")
+    if armor is None:
+        return
+    state = ui.state
+    armor.label(text=creature.name, icon="ARMATURE_DATA")
+    armor.prop(state, "armor_target")
+    targets = tuple(part.upper() for part in PARTS) if state.armor_target == "ALL" else (state.armor_target,)
+    equipped = [option_value(creature, creature[RIG], "armor_" + part) for part in targets]
+    row = armor.row(align=True)
+    _button(row, "关闭所选", "armor_disable", "REMOVE")
+    _button(row, "开启所选", "armor_enable", "ADD")
+    material = armor.column()
+    material.enabled = any(equipped)
+    _armor_material_controls(material, state)
+    row = material.row(align=True)
+    _button(row, "一键附魔", "armor_enchant", "SHADING_RENDERED")
+    _button(row, "移除附魔", "armor_unenchant", "X")
+
+
+def _draw_eye_emission(layout: Any, root: Any) -> None:
+    binding = human_eye_emission.target(root)
+    if binding is None:
+        return
+    glow = layout.box()
+    glow.label(text="眼睛自发光（亮度 0 时关闭）", icon="LIGHT")
+    node = human_eye_emission.controls(binding[1])
+    if node is None:
+        _button(glow, "添加眼睛自发光控件", "eye_emission_prepare", "ADD")
+        return
+    for color, strength, _default in EYE_EMISSION_CHANNELS:
+        glow.prop(node.inputs[color], "default_value", text=color)
+        glow.prop(node.inputs[strength], "default_value", text=strength)
+
+
 def draw(layout: Any, context: Any) -> None:
     from ..business.human import human_compat
+    from ..business.human.creature_armor import selected as selected_creature
 
     state = getattr(context.window_manager, STATE_PROPERTY)
     ui = common.UI(context, state, FIELDS)
@@ -483,6 +589,10 @@ def draw(layout: Any, context: Any) -> None:
     status = human_module.commands.state(context.scene.session_uid)
     if status.message:
         box.label(text=status.message, icon="CHECKMARK" if status.succeeded else "INFO")
+    creature = selected_creature(context)
+    if creature is not None:
+        _draw_creature_armor(ui, box, creature)
+        return
     if invalid_choice:
         ui.note(box, invalid_choice, "INFO")
         return
@@ -503,6 +613,7 @@ def draw(layout: Any, context: Any) -> None:
             redness = functions.row(align=True)
             _prop(redness, root, "red", "红温")
             _button(redness, "", "red_key", "KEY_HLT")
+            _draw_eye_emission(functions, root)
             functions.operator("oxal_mc_studio.apply_human_style", text="应用样式与姿态固定", icon="CHECKMARK")
             functions.label(text="修改脚腕初始绑定前请保持无 Action/NLA", icon="INFO")
         armor = ui.section(functions, "armor_open", "SHADING_RENDERED")
@@ -513,13 +624,7 @@ def draw(layout: Any, context: Any) -> None:
             target_title = {"ALL": "全部", "HEAD": "头盔", "CHEST": "胸甲", "LEGS": "护腿", "FEET": "靴子"}[state.armor_target]
             _button(row, "关闭" + target_title, "armor_disable")
             _button(row, "开启" + target_title, "armor_enable")
-            armor.prop(state, "armor_material")
-            armor.prop(state, "armor_pattern")
-            if state.armor_material == "0":
-                armor.prop(state, "leather_color")
-            if state.armor_pattern != "0":
-                armor.prop(state, "trim_color")
-            _button(armor, "应用材质与纹饰到所选部位", "armor_apply", "CHECKMARK")
+            _armor_material_controls(armor, state)
             if root:
                 controller = parameter_owner(root)
                 parts = PARTS if state.armor_target == "ALL" else (state.armor_target.lower(),)
@@ -615,7 +720,7 @@ def draw(layout: Any, context: Any) -> None:
                 _button(outline, "启用人模描边", "outline_prepare", "MOD_SOLIDIFY")
         back = ui.section(functions, "back_open", "OUTLINER_OB_ARMATURE")
         if back is not None and root:
-            current = model_version(root) in {"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16"}
+            current = model_version(root) in UNIFIED_VERSIONS
             back.label(text="背饰模式（切换时增删专属部件）")
             row = back.row(align=True)
             for value, label in enumerate(("关闭", "鞘翅", "披风") if current else ("关闭", "鞘翅", "单段", "五段")):
@@ -683,6 +788,10 @@ def register() -> None:
 
 
 def unregister() -> None:
+    global _skin_previews
+    if _skin_previews is not None:
+        bpy.utils.previews.remove(_skin_previews)
+        _skin_previews = None
     common.unregister_state(OXALMCSTUDIO_PG_human_ui, STATE_PROPERTY)
     for cls in reversed((OXALMCSTUDIO_PG_human_file, OXALMCSTUDIO_UL_human_files, *LEGACY_MENUS, OXALMCSTUDIO_MT_legacy_limb_style)):
         bpy.utils.unregister_class(cls)

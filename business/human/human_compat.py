@@ -19,7 +19,7 @@ from ...util.animation_edit import require_keyframe_edit, require_property_edit
 from ...util.geometry_nodes import get_input, set_input
 from ...util.geometry_nodes import input_path as geometry_input_path
 from ...util.resources import ASSET_ID, resolve_scene, resolve_view_layer
-from .human_source import CURRENT, DATA, HEAD_HD_MARKER
+from .human_source import DATA, HEAD_HD_MARKER, UNIFIED_VERSIONS
 from .human_state import ARMS, LEGS, OWNER, PARTS
 
 _catalog: dict[str, Any] | None = None
@@ -145,7 +145,7 @@ def _identify(scene, rig, *, version_hint=None):
                     and _rigs(obj) == {rig})
     if not any(obj.type == "MESH" and _role(obj) == "身体" for obj in members):
         return None
-    versions = {item["version"] for item in _catalog["sources"]} | {CURRENT}
+    versions = {item["version"] for item in _catalog["sources"]} | UNIFIED_VERSIONS
     names = set(rig.data.bones.keys())
     # These authored coarse-arm aliases distinguish 2.3.5's stale labels.
     # Other known roles may be legitimate user attachments or later facial
@@ -176,7 +176,7 @@ def _identify(scene, rig, *, version_hint=None):
                           for match in _VERSION.findall(label)}
         keep_hint = (isinstance(version_hint, str) and version_hint in matching_versions
                      and (not hints or hints <= authored_hints))
-        if hints and not hints & matching_versions and CURRENT not in hints:
+        if hints and not hints & matching_versions and hints.isdisjoint(UNIFIED_VERSIONS):
             # Some originals kept a previous version's display labels even
             # after native roles changed. Do not restore that older template.
             hints = set()

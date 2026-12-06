@@ -37,6 +37,13 @@ def _legacy(context: Any) -> Any:
     return instances.selected_legacy(context, state)
 
 
+def _armor_values(state: Any) -> dict[str, Any]:
+    return {
+        "material": int(state.armor_material), "pattern": int(state.armor_pattern),
+        "leather_color": list(state.leather_color), "trim_color": list(state.trim_color),
+    }
+
+
 def _legacy_skin(context: Any, target: Any, filepath: str) -> dict[str, Any]:
     from ..business.human import human_compat
 
@@ -219,6 +226,16 @@ class OXALMCSTUDIO_OT_human_command(Operator):
             ensure_mutation_allowed()
             state = context.window_manager.oxal_mc_studio_human_ui
             action, filepath, kind = self.action, self.filepath, self.kind
+            if action in {"armor_enable", "armor_disable", "armor_apply", "armor_enchant", "armor_unenchant"}:
+                from ..business.human.creature_armor import selected
+
+                creature = selected(context)
+                if creature is not None:
+                    human.commands.submit(context.scene.session_uid, {
+                        "action": "creature_armor", "instance_id": creature[INSTANCE], "operation": action,
+                        "target": state.armor_target, "values": _armor_values(state),
+                    })
+                    return {"FINISHED"}
             if action == "legacy_functions":
                 from ..business.human import human_compat
 
@@ -330,10 +347,7 @@ class OXALMCSTUDIO_OT_human_command(Operator):
             if action == "armor_apply":
                 parts = PARTS if state.armor_target == "ALL" else (state.armor_target.lower(),)
                 options["action"] = "parameters"
-                options["values"] = {p + "_" + suffix: value for p in parts for suffix, value in (
-                    ("material", int(state.armor_material)), ("pattern", int(state.armor_pattern)),
-                    ("leather_color", list(state.leather_color)), ("trim_color", list(state.trim_color)),
-                )}
+                options["values"] = {p + "_" + suffix: value for p in parts for suffix, value in _armor_values(state).items()}
             if action in {"armor_enchant", "armor_unenchant", "armor_enchant_3d", "armor_enchant_outline", "armor_enchant_pixels",
                           "armor_enchant_outline_enable", "armor_enchant_pixels_enable",
                           "armor_outline_prepare", "armor_outline_remove", "armor_outline_repair"}:

@@ -382,7 +382,8 @@ def _apply(scene_uid, options):
     rig = _resolve(scene, options["target"])
     if command == "LIMB_STYLE":
         from ...util.animation_edit import require_property_edit
-        from ..asset.segmented_limbs import apply_human_style, apply_legacy_style
+        from ..asset.segmented_limbs import apply_legacy_style
+        from .human import apply_human_style
         from .human_back import object_mode
 
         value = options.get("value")

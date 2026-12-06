@@ -62,6 +62,12 @@ def _read_material_memory(root):
 
 
 def _restore_materials(obj, record):
+    faces = record["faces"]
+    if len(faces) != len(obj.data.polygons):
+        index = record.get("uniform_segment_material")
+        if type(index) is not int or not 0 <= index < record["count"] or set(faces) != {index}:
+            raise ValueError("部件材质面映射与源网格不匹配，已保留现有样式：" + obj.name)
+        faces = [index] * len(obj.data.polygons)
     while len(obj.data.materials) > record["count"]:
         obj.data.materials.pop(index=len(obj.data.materials)-1)
     while len(obj.data.materials) < record["count"]:
@@ -71,9 +77,7 @@ def _restore_materials(obj, record):
         slot.material = record["materials"].get(str(index))
     for name, material in record["backups"].items():
         obj[name] = material
-    if len(record["faces"]) != len(obj.data.polygons):
-        raise ValueError("鞘翅材质面映射与源网格不匹配，未替换现有部件")
-    for polygon, index in zip(obj.data.polygons, record["faces"], strict=True):
+    for polygon, index in zip(obj.data.polygons, faces, strict=True):
         polygon.material_index = index
 
 
@@ -630,7 +634,7 @@ def replace(root, rig, values, asset_path, prepare):
     """Prepare source-backed replacement, then retire only confirmed old objects."""
     ensure_mutation_allowed()
     from . import human_back242
-    from .human_source import armor_path, root_name
+    from .human_source import CURRENT, armor_path, model_version, root_name
 
     is242 = human_back242.current(root)
     all_back_bones = back.all_bones(root)
@@ -832,15 +836,17 @@ def replace(root, rig, values, asset_path, prepare):
                     obj[SOURCE_NAME] = name
                     source_lattices[name] = obj
         armor_transaction, armor_staged = None, None
-        if legs_changed:
-            wanted_parts = {part_of(obj) for obj in armor_legs}
-            armor_staged = staged
-            if not wanted_parts <= {part_of(obj) for obj in staged.all_objects}:
-                armor_source = armor_path(root)
-                armor_transaction = stack.enter_context(AppendTransaction(armor_source))
-                armor_staged = armor_transaction.append_collection("OXAL_ARMOR_ALL")
-                for item in tuple(armor_transaction.owned):
-                    transaction.track(item)
+        if legs_changed and armor_legs:
+            armor_transaction = stack.enter_context(AppendTransaction(armor_path(root)))
+            armor_staged = armor_transaction.append_collection("OXAL_ARMOR_ALL")
+            for item in tuple(armor_transaction.owned):
+                transaction.track(item)
+        armor_rigs = {
+            target for obj in (armor_staged.all_objects if armor_staged is not None else ()) if part_of(obj)
+            for target in (obj.parent, *(getattr(modifier, "object", None) for modifier in obj.modifiers))
+            if target is not None and target.type == "ARMATURE" and target in transaction.owned
+        }
+        armor_rig_data = {obj.data for obj in armor_rigs}
         body_sources = {obj: name for name, obj in leg_references.items()}
         if legs_changed:
             from .human_layer_resolution import fingerprint
@@ -890,20 +896,23 @@ def replace(root, rig, values, asset_path, prepare):
                     destinations[obj] = root
             if not any(_name(o) == back.MODE_OBJECT[back_mode] for o in incoming):
                 raise ValueError("人模源资源缺少背饰网格")
+        from ..asset.creature_armor_fit import _OUTWARD_RELIEF
         from ..outline.outline_native import MARK as NATIVE_OUTLINE_MARK
 
         # A private shell may copy an authored shader's alpha network, but it
         # never replaces that shader when newly appended body parts are bound.
         current = {(type(i), _name(i)): i for i in owned_ids(root)
-                   if i not in outgoing and not i.get(NATIVE_OUTLINE_MARK)}
+                   if i not in outgoing and not i.get(NATIVE_OUTLINE_MARK) and not i.get(_OUTWARD_RELIEF)}
         def identity_name(name):
             prefix, separator, suffix = name.rpartition(".")
             return prefix if separator and suffix.isdigit() else name
         def replacement(item):
             if is242 and item in back_source_ids:
                 return None
-            if item == source_rig:
+            if item == source_rig or item in armor_rigs:
                 return rig
+            if item in armor_rig_data:
+                return rig.data
             if item in incoming or isinstance(item, (bpy.types.Mesh, bpy.types.Armature, bpy.types.Collection)):
                 return None
             if is242 and isinstance(item, bpy.types.Material):
@@ -989,7 +998,8 @@ def replace(root, rig, values, asset_path, prepare):
                     if record is not None:
                         _restore_materials(obj, record)
                     armor_records[obj] = record
-                    initialize_geometry(obj, leg_rig=rig if model_uses_leg_plates(root) else None)
+                    initialize_geometry(obj, leg_rig=rig if model_uses_leg_plates(root) else None,
+                                        track=transaction.track if model_version(root) == CURRENT else None)
         if skin:
             for obj in incoming:
                 for modifier in obj.modifiers:
@@ -1188,7 +1198,7 @@ def replace(root, rig, values, asset_path, prepare):
             raise
         features.cleanup()
     if (arms_changed or legs_changed) and int(rig.get("blockloom_limb_style", 0)) == 2:
-        from ..asset.segmented_limbs import apply_human_style
+        from .human import apply_human_style
         apply_human_style(bpy.context.scene, root, rig, 2)
     rig.update_tag()
     return True
