@@ -1,7 +1,7 @@
 """Scene-scoped sky operations with provenance and native animation.
 
-asset_id=oxal.sky; version=4; policy=ACTIVATE_EXISTING; scope=current scene.
-Source: immutable asset/sky/oxal_sky.blend and SOURCE.json.
+asset_id=oxal.sky; version=6; policy=ACTIVATE_EXISTING; scope=current scene.
+Source: asset/sky/oxal_sky.blend and its provenance in SOURCE.json.
 """
 
 import ast
@@ -43,20 +43,26 @@ from ...util.resources import (
 )
 from . import sky_color, sky_inputs, sky_state
 from .sky_schema import (
+    AURORA_COLORS,
     CELESTIAL_COLORS,
     CLOUD_STRUCTURE_KEYS,
     COLOR_KEYS,
     PARAMETERS,
     RANGES,
     SKY_COLORS,
+    V6_PARAMETERS,
+    native_name,
+    native_path,
+    param_native,
+    param_path,
     snapshot,
     validated,
 )
 
 RESOURCE_ID = "oxal.sky"
-RESOURCE_VERSION = "5"
-MODERN_VERSIONS = {"4", RESOURCE_VERSION}
-SUPPORTED_RESOURCE_VERSIONS = {"2", "3", "4", RESOURCE_VERSION}
+RESOURCE_VERSION = "6"
+MODERN_VERSIONS = {"4", "5", RESOURCE_VERSION}
+SUPPORTED_RESOURCE_VERSIONS = {"2", "3", *MODERN_VERSIONS}
 POLICY = "ACTIVATE_EXISTING"
 SCOPE = "scene"
 logger = logging.getLogger(__name__)
@@ -66,6 +72,7 @@ WORLD_REFERENCE = "oxal_mc_studio_sky_world"
 PREVIOUS_WORLD = "oxal_mc_studio_sky_previous_world"
 PREVIOUS_WORLD_EMPTY = "oxal_mc_studio_sky_previous_was_empty"
 TEMPLATE_MESHES = ("OXAL_CloudTemplate_Low", "OXAL_CloudTemplate_High")
+V6_SOURCE = "oxal_mc_studio_sky_source_v6"
 CLOUD_WINDOW_KEYS = ("cloud_distance", "cloud_shadow_distance")
 CLOUD_TEMPLATES = "oxal_mc_studio_cloud_templates"
 SAFE_FUNCTIONS = {
@@ -229,11 +236,23 @@ def _scene_input_bindings(scene, controller):
             },
         }
     }
-    for key, (_, _, native) in PARAMETERS.items():
+    for key in PARAMETERS:
+        native = param_native(controller, key)
+        if key in V6_PARAMETERS and controller.get(VERSION) != RESOURCE_VERSION and native not in controller:
+            continue
         if key in CLOUD_STRUCTURE_KEYS and not (key == "cloud_light" and controller.get(VERSION) == "2"):
             continue
         if key in SKY_COLORS:
             if not controller.get(sky_color.MARKER):
+                continue
+            for index in range(3):
+                inputs = {"base": sky_inputs.path(key), **{f"v{i}": sky_inputs.path(key,i)
+                         for i in range(sky_state.SLOT_COUNT)}}
+                expected[(f"[{json.dumps(native, ensure_ascii=False)}]",index)] = {
+                    name: path + f"[{index}]" for name,path in inputs.items()}
+            continue
+        if key in AURORA_COLORS:
+            if controller.get(VERSION) != RESOURCE_VERSION and native not in controller:
                 continue
             for index in range(3):
                 inputs = {"base": sky_inputs.path(key), **{f"v{i}": sky_inputs.path(key,i)
@@ -342,7 +361,7 @@ def _driver(owner, path, expression, variables, index=None):
 
 
 def _bind_input(scene, controller, key, index=None):
-    native = PARAMETERS[key][2]
+    native = param_native(controller, key)
     suffix = "" if index is None else f"[{index}]"
     variables = [
         ("base", scene, sky_inputs.path(key) + suffix),
@@ -355,7 +374,7 @@ def _bind_input(scene, controller, key, index=None):
         )
         expression = f"v{i} if s=={i + 1} else {expression}"
     if key == "cloud_light_auto":
-        variables.append(("automatic", controller, '["自动时间"]'))
+        variables.append(("automatic", controller, native_path(controller, "自动时间")))
         expression = f"automatic or ({expression})"
     _driver(
         controller,
@@ -382,7 +401,13 @@ def _bind_parameters(scene, controller):
         f"s if e and ({filled}) else 0",
         slot_variables,
     )
-    for key, (_caption, default, native) in PARAMETERS.items():
+    for key, (_caption, default, _native) in PARAMETERS.items():
+        native = param_native(controller, key)
+        if key in AURORA_COLORS:
+            controller[native] = list(default)
+            for index in range(3):
+                _bind_input(scene, controller, key, index)
+            continue
         if key in COLOR_KEYS:
             continue
         controller[native] = 0 if isinstance(default, str) else default
@@ -393,44 +418,45 @@ def _bind_parameters(scene, controller):
     _set_cloud_window_ranges(controller)
     _driver(
         controller,
-        '["云接力原始位移"]',
+        native_path(controller, "云接力原始位移"),
         "offset + moving*(frame-start)/max(rate,1)*speed",
         [
-            ("offset", controller, '["云手动X位移"]'),
-            ("moving", controller, '["云移动启用"]'),
-            ("rate", controller, '["每小时帧数"]'),
-            ("speed", controller, '["云移动速度"]'),
+            ("offset", controller, native_path(controller, "云手动X位移")),
+            ("moving", controller, native_path(controller, "云移动启用")),
+            ("rate", controller, native_path(controller, "每小时帧数")),
+            ("speed", controller, native_path(controller, "云移动速度")),
             ("start", scene, "frame_start"),
         ],
     )
     _driver(
         controller,
-        '["计算时间"]',
+        native_path(controller, "计算时间"),
         "(start+(frame-first)/max(rate,1))%24 if auto else time%24",
         [
-            ("start", controller, '["起始时间"]'),
+            ("start", controller, native_path(controller, "起始时间")),
             ("first", scene, "frame_start"),
-            ("rate", controller, '["每小时帧数"]'),
-            ("auto", controller, '["自动时间"]'),
-            ("time", controller, '["时间"]'),
+            ("rate", controller, native_path(controller, "每小时帧数")),
+            ("auto", controller, native_path(controller, "自动时间")),
+            ("time", controller, native_path(controller, "时间")),
         ],
     )
-    controller["云光照阴影"] = False
+    controller[native_name(controller, "云光照阴影")] = False
     _driver(
         controller,
-        '["云光照阴影"]',
+        native_path(controller, "云光照阴影"),
         "advanced if auto else manual",
         [
-            ("advanced", controller, '["Eevee高级云光照"]'),
-            ("auto", controller, '["云光照阴影自动控制"]'),
-            ("manual", controller, '["oxal_mc_studio_cloud_shadow_manual"]'),
+            ("advanced", controller, native_path(controller, "Eevee高级云光照")),
+            ("auto", controller, native_path(controller, "云光照阴影自动控制")),
+            ("manual", controller, native_path(controller, "oxal_mc_studio_cloud_shadow_manual")),
         ],
     )
 
 
 def _set_cloud_window_ranges(controller):
     for key in CLOUD_WINDOW_KEYS:
-        caption, _default, native = PARAMETERS[key]
+        caption, _default, _native = PARAMETERS[key]
+        native = param_native(controller, key)
         minimum, maximum = RANGES[key]
         controller.id_properties_ui(native).update(
             min=int(minimum),
@@ -673,8 +699,8 @@ def _periodic_sampling_updates(root, controller, *, excluded=()):
                 continue
             expression = f"(x-({cx})-phase*{rate})/{description['scale'][0]}"
             variables = [("x", obj, '["oxal_mc_studio_cloud_x"]'),
-                         ("phase", controller, '["云接力原始位移"]'),
-                         ("mode", controller, '["云移动速度模式"]')]
+                         ("phase", controller, native_path(controller, "云接力原始位移")),
+                         ("mode", controller, native_path(controller, "云移动速度模式"))]
             _no_animation(obj, {path})
             mapping = tuple(item.keyframe_points)
             identity = not mapping or (len(mapping) == 2 and item.extrapolation == "LINEAR" and all(
@@ -772,8 +798,8 @@ def _create_cloud_tiles(root, controller, settings, transaction, changed_domains
                     obj["oxal_mc_studio_cloud_x"] = cx
                     _driver(obj, '["oxal_mc_studio_cloud_x"]',
                             f"(({cx}+phase*{rate}-({low}))%{width}+({low}))",
-                            [("phase", controller, '["云接力原始位移"]'),
-                             ("mode", controller, '["云移动速度模式"]')])
+                            [("phase", controller, native_path(controller, "云接力原始位移")),
+                             ("mode", controller, native_path(controller, "云移动速度模式"))])
                     # A wrapped tile enters a different region of the source
                     # texture. Offset its sampling by whole relay widths; using
                     # local coordinates alone creates seams for N != 4 or 8.
@@ -783,16 +809,16 @@ def _create_cloud_tiles(root, controller, settings, transaction, changed_domains
                         _driver(obj, geometry_input_path(cast(bpy.types.NodesModifier, modifier), saved["sampling"]),
                                 f"(x-({cx})-phase*{rate})/{description['scale'][0]}",
                                 [("x", obj, '["oxal_mc_studio_cloud_x"]'),
-                                 ("phase", controller, '["云接力原始位移"]'),
-                                 ("mode", controller, '["云移动速度模式"]')], 0)
+                                 ("phase", controller, native_path(controller, "云接力原始位移")),
+                                 ("mode", controller, native_path(controller, "云移动速度模式"))], 0)
                     delta = f"(x-({cx}))"
                     variables = [("x", obj, '["oxal_mc_studio_cloud_x"]'),
-                                 ("angle", controller, '["云旋转角度"]')]
+                                 ("angle", controller, native_path(controller, "云旋转角度"))]
                     bx, by = description["location"][:2]
                     _driver(obj, "location", f"{bx}+{delta}*cos(angle*pi/180)", variables, 0)
                     _driver(obj, "location", f"{by}+{delta}*sin(angle*pi/180)", variables, 1)
                     _driver(obj, "location", f"height+{106 if layer == 'low' else 300}",
-                            [("height", controller, '["云高度"]')], 2)
+                            [("height", controller, native_path(controller, "云高度"))], 2)
                     _driver(obj, "rotation_euler", "angle*pi/180", variables[1:], 2)
                     created.append((obj, description["collection"]))
     return created
@@ -854,9 +880,9 @@ def cloud_structure_plan(scene, root, controller, settings):
 
     settings = normalize_modes(settings)
     lighting_plan(root, controller, settings)
-    _no_animation(controller, {f'[{json.dumps(PARAMETERS[name][2], ensure_ascii=False)}]' for name in CLOUD_STRUCTURE_KEYS})
+    _no_animation(controller, {param_path(controller, name) for name in CLOUD_STRUCTURE_KEYS})
     for name in CLOUD_STRUCTURE_KEYS:
-        native = PARAMETERS[name][2]
+        native = param_native(controller, name)
         if curve(controller, f'[{json.dumps(native, ensure_ascii=False)}]') is not None:
             raise ValueError("云结构输入已有用户驱动，未覆盖：" + native)
     previous_settings = json.loads(root["oxal_mc_studio_cloud_structure"])
@@ -891,7 +917,7 @@ def replace_cloud_structure(scene, settings):
     links = sky_linking.plan(root, controller, settings)
     require_cache(scene, settings)
     registry = dict(root[REGISTRY].items())
-    previous = {name: controller[PARAMETERS[name][2]] for name in CLOUD_STRUCTURE_KEYS}
+    previous = {name: controller[param_native(controller, name)] for name in CLOUD_STRUCTURE_KEYS}
     previous_structure = root["oxal_mc_studio_cloud_structure"]
     next_structure = json.dumps(settings)
     sampling_updates = _periodic_sampling_updates(root, controller, excluded=old)
@@ -902,7 +928,7 @@ def replace_cloud_structure(scene, settings):
         created = _create_cloud_tiles(root, controller, settings, transaction, changed_domains)
         _audit_drivers(transaction.owned)
         for name, value in settings.items():
-            controller[PARAMETERS[name][2]] = value
+            controller[param_native(controller, name)] = value
         sky_linking.apply(links)
         for obj, collection in created:
             collection.objects.link(obj)
@@ -918,7 +944,7 @@ def replace_cloud_structure(scene, settings):
         sky_linking.apply(links, restore=True)
         root[REGISTRY] = registry
         for name, value in previous.items():
-            controller[PARAMETERS[name][2]] = value
+            controller[param_native(controller, name)] = value
         root["oxal_mc_studio_cloud_structure"] = previous_structure
         transaction.rollback()
         raise
@@ -943,13 +969,13 @@ def cloud_angle_contract(controller, *, automatic=True):
     if automatic:
         expression += " if automatic else day*pi/180"
         pairs.append(("automatic", "云光照自动过渡"))
-    return expression, [(name, controller, f'[{json.dumps(prop, ensure_ascii=False)}]') for name, prop in pairs]
+    return expression, [(name, controller, native_path(controller, prop)) for name, prop in pairs]
 
 
 def cloud_lighting_contracts(controller, light, *, angle_axis=0):
     """Native scalar curves matching local.31's day/night transition contract."""
     def variables(*pairs):
-        return [(name, controller, f'[{json.dumps(prop, ensure_ascii=False)}]') for name, prop in pairs]
+        return [(name, controller, native_path(controller, prop)) for name, prop in pairs]
     transition = variables(("t", "计算时间"), ("r", "日出开始时间"),
                            ("e", "日出完成时间"), ("d", "日落开始时间"),
                            ("n", "夜晚完成过渡时间"), ("u", "云光照日出过渡倍率"),
@@ -968,7 +994,7 @@ def cloud_lighting_contracts(controller, light, *, angle_axis=0):
                    ("a", "Eevee高级云光照"), ("automatic", "云光照自动过渡"))),
         (light, "rotation_euler", angle_axis, angle, angle_variables),
         (light.data, "use_shadow", None, "shadow", variables(("shadow", "云光照阴影"))),
-        (controller, '["云光照阴影"]', None, "advanced if auto else manual",
+        (controller, native_path(controller, "云光照阴影"), None, "advanced if auto else manual",
          variables(("advanced", "Eevee高级云光照"), ("auto", "云光照阴影自动控制"),
                    ("manual", "oxal_mc_studio_cloud_shadow_manual"))),
     ]
@@ -990,7 +1016,7 @@ def _native_bindings(root, controller):
             group = obj.light_linking.receiver_collection
             obj.light_linking.blocker_collection = group
             if group is not None:
-                state = "INCLUDE" if controller[PARAMETERS["cloud_enabled"][2]] and controller["云阴影"] else "EXCLUDE"
+                state = "INCLUDE" if controller[param_native(controller, "cloud_enabled")] and controller[native_name(controller, "云阴影")] else "EXCLUDE"
                 for entry in group.collection_children:
                     entry.light_linking.link_state = state
             visibility = (
@@ -998,13 +1024,14 @@ def _native_bindings(root, controller):
                 if obj.name.split(".")[0] == "Sun_Light"
                 else "月亮当前可见度"
             )
-            _driver(
-                obj.data,
-                "use_shadow",
-                "visibility>0.0001",
-                [("visibility", controller, f'["{visibility}"]')],
-            )
-        if obj.name.split(".")[0] == "Sky_Fog" and obj.type == "MESH":
+            if not controller.get(V6_SOURCE):
+                _driver(
+                    obj.data,
+                    "use_shadow",
+                    "visibility>0.0001",
+                    [("visibility", controller, native_path(controller, visibility))],
+                )
+        if obj.name.split(".")[0] == "Sky_Fog" and obj.type == "MESH" and not controller.get(V6_SOURCE):
             for axis, native, divisor in (
                 (0, "oxal_mc_studio_fog_range", 1024),
                 (1, "oxal_mc_studio_fog_range", 1024),
@@ -1019,7 +1046,7 @@ def _native_bindings(root, controller):
                         (
                             "size",
                             controller,
-                            f"[{json.dumps(native, ensure_ascii=False)}]",
+                            native_path(controller, native),
                         )
                     ],
                     axis,
@@ -1237,6 +1264,8 @@ class SkyTool:
                 )
                 append_ms = (perf_counter() - append_started) * 1000
                 controller = controller_for(root)
+                if not controller.get(V6_SOURCE):
+                    raise ValueError("内置天空缺少 v6 原生资源标识")
                 world = worlds[WORLD_NAME]
                 root[WORLD_REFERENCE] = world
                 values = getattr(scene, sky_state.VALUES)
@@ -1336,7 +1365,7 @@ class SkyTool:
         previous_paths = [(target, target.data_path) for target, _ in targets]
         previous_expressions = [(driver, driver.expression) for driver in drivers]
         previous_ranges = {
-            PARAMETERS[key][2]: controller.id_properties_ui(PARAMETERS[key][2]).as_dict()
+            param_native(controller, key): controller.id_properties_ui(param_native(controller, key)).as_dict()
             for key in CLOUD_WINDOW_KEYS
         }
         previous_range_values = {native: controller[native] for native in previous_ranges}

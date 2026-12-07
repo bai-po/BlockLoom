@@ -25,6 +25,7 @@ from .sky_schema import (
     RANGES,
     SOFT_RANGES,
     SPEED_ITEMS,
+    V6_DESCRIPTIONS,
     snapshot,
     validated,
 )
@@ -176,6 +177,7 @@ annotations: dict[str, Any] = {}
 for key, (caption, default, _native) in PARAMETERS.items():
     options: dict[str, Any] = {
         "name": caption,
+        "description": V6_DESCRIPTIONS.get(key, caption),
         "default": default,
         "update": _auto_time_changed if key == "auto_time" else _tag_inputs,
         "get": sky_inputs.getter(key, next(item[3] for item in SPEED_ITEMS if item[0] == default) if isinstance(default,str) else default),

@@ -72,6 +72,7 @@ Bus 不设置传输/执行 gate、被动回调隔离或主机生成器禁令；�
 - 设计、修改或验收人模及生物控制器排版时，使用 [BlockLoom 控制器排版](.agents/skills/blockloom-controller-layout/SKILL.md)。
 - 制作、修订或验收四足生物绑定与通用动作兼容性时，使用 [BlockLoom 四足生物规范](.agents/skills/blockloom-quadruped-rig/SKILL.md)。
 - 开发或验收物品栏的格子绑定、图标、第一人称手持与普通视口表现时，使用 [BlockLoom 物品栏基础规范](.agents/skills/blockloom-inventory/SKILL.md)。
+- 进行天空、人模或生物的版本迭代、旧工程兼容、升级迁移与多版本兼容验收时，使用 [BlockLoom 天空・人模・生物向后兼容规范](.agents/skills/blockloom-legacy-compat/SKILL.md)。
 - 当前按 Beta 顺序重构：天空、人模、资产库的全部面板功能及资产独立动画/特效。物品栏只保留独立第一/第三人称导入及原生骨骼控制，暂停完整 HUD、战斗和模拟联动；生物资产使用统一版本工程，界面注明测试阶段。
 - 业务执行者按现有接口接入并验证实际渲染行为，不得以安全防护为由重写核心。核心维护授权与边界按首节规则；旧插件的业务代码仍只作为功能和不可变资源参考。
 - 四个模块的 UI 迁移参考旧仓库分支 `codex/oxal-source-20261029`，提交 `74ab71a`，版本 `1.0.196-local.31`。不要使用 main 分支的 1.0.176 作为新版 UI 参考。

@@ -36,7 +36,7 @@ def cache_capability(scene):
 
 def actual_structure(controller):
     return {
-        name: controller[sky_schema.PARAMETERS[name][2]]
+        name: controller[sky_schema.param_native(controller, name)]
         for name in sky_schema.CLOUD_STRUCTURE_KEYS
     }
 

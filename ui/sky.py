@@ -10,12 +10,13 @@ from ..business.sky import sky_color, sky_inputs, sky_legacy
 from ..business.sky.sky import (
     MODERN_VERSIONS,
     RESOURCE_VERSION,
+    V6_SOURCE,
     WORLD_REFERENCE,
     controller_for,
     root_for,
 )
 from ..business.sky.sky_modes import actual_structure
-from ..business.sky.sky_schema import NEUTRAL_COLOR
+from ..business.sky.sky_schema import NEUTRAL_COLOR, V6_PARAMETERS
 from ..business.sky.sky_state import SLOTS, VALUES, effective_values
 from ..core.runtime import mutation_allowed
 from ..module import sky as sky_module
@@ -32,10 +33,13 @@ FIELDS: Final[dict[str, tuple[str, bool | int | float | str | tuple[float, ...]]
     "sun_open": ("太阳参数", False),
     "moon_open": ("月亮参数", False),
     "stars_open": ("星空", False),
+    "atmosphere_open": ("大气与天气", False),
+    "aurora_open": ("极光", False),
     "volume_open": ("体积雾", False),
     "fog_open": ("天空雾参数", False),
     "tyndall_open": ("丁达尔雾参数", False),
     "cloud_open": ("云", False),
+    **{key: (caption, default) for key, (caption, default, _native) in V6_PARAMETERS.items()},
     "preset_keyframes": ("关键帧自动切换", False),
     "preset_slot": ("保存值", 1),
     "time": ("时间", 8.0),
@@ -81,6 +85,7 @@ FIELDS: Final[dict[str, tuple[str, bool | int | float | str | tuple[float, ...]]
     "stars_fade": ("星空渐显开始", 18.0),
     "stars_transition": ("星空过渡时长", 2.0),
     "stars_speed": ("星空时间速度", 0.2),
+    "stars_direction": ("星空旋转方向", 0.0),
     "fog_enabled": ("启用天空雾", True),
     "fog_distance": ("起始距离", 130.0),
     "fog_transition": ("过渡距离", 150.0),
@@ -136,6 +141,7 @@ SHORT = {
     "stars_density": "密度",
     "stars_size": "大小",
     "stars_speed": "速度",
+    "stars_direction": "方向",
     "stars_fade": "渐显",
     "stars_transition": "时长",
     "fog_density": "纹理",
@@ -223,21 +229,32 @@ def _mode(layout, label, mode, active: Any = False):
 
 
 def _legacy_controls(box, ui, scene, controller, owner):
-    box.label(text="旧版天空 · 原工程参数", icon="WORLD")
-    _action(box, f"一键升级到最新天空 (v{RESOURCE_VERSION})", "upgrade_sky", "FILE_REFRESH")
+    standalone_v6 = bool(controller.get(V6_SOURCE))
+    heading = f"天空 v{RESOURCE_VERSION} · 原工程参数" if standalone_v6 else "旧版天空 · 原工程参数"
+    box.label(text=heading, icon="WORLD")
+    if not standalone_v6:
+        _action(box, f"一键升级到最新天空 (v{RESOURCE_VERSION})", "upgrade_sky", "FILE_REFRESH")
     if owner == controller and (controller.library or controller.override_library or
                                 tuple(controller.users_scene) != (scene,)):
         ui.note(box, "此天空控制器为共享或关联数据，参数只读。", "INFO")
         box.enabled = False
-    for section, icon, fields in (
+    sections = (
         ("time_open", "TIME", ("auto_time", "time", "start_time", "frames_per_hour")),
-        ("sun_open", "LIGHT_SUN", ("azimuth", "sun_energy", "ambient_energy", "sun_size",
+        ("sun_open", "LIGHT_SUN", ("azimuth", "orbit_tilt", "sun_energy", "ambient_energy", "sun_size",
                                    "sun_brightness", "sun_saturation", "day_saturation")),
         ("moon_open", "LIGHT_AREA", ("moon_phase", "moon_energy", "night_ambient", "moon_size",
                                      "moon_brightness", "moon_temperature", "moon_saturation", "night_saturation")),
         ("stars_open", "WORLD", ("stars_enabled", "stars_brightness", "stars_density", "stars_size")),
         ("volume_open", "VOLUME_DATA", ("fog_enabled", "fog_base", "fog_density", "fog_distance", "fog_transition")),
-    ):
+    )
+    if standalone_v6:
+        sections += (
+            ("atmosphere_open", "LIGHT_SUN", ("oklch_strength", "overcast", "rain", "halo_enabled",
+                                             "sun_halo_strength", "moon_halo_strength")),
+            ("aurora_open", "MOD_WAVE", ("aurora_enabled", "aurora_strength", "aurora_brightness", "aurora_blocky",
+                                        "aurora_speed", "aurora_fade", "aurora_transition")),
+        )
+    for section, icon, fields in sections:
         controls = ui.section(box, section, icon)
         if controls is not None:
             for field in fields:
@@ -401,8 +418,11 @@ def draw(layout: UILayout, context: Context):
             )
 
     celestial = ui.section(box, "celestial_open", "WORLD")
+    has_atmosphere = root is None or root.get(VERSION) == RESOURCE_VERSION
     if celestial is not None:
         ui.prop(celestial, "azimuth")
+        if has_atmosphere:
+            ui.prop(celestial, "orbit_tilt")
         ui.prop(celestial, "celestial_3d", icon="IMAGE_DATA")
         ui.prop(celestial, "celestial_rotation", icon="GESTURE_ROTATE")
         settings = ui.section(
@@ -428,6 +448,10 @@ def draw(layout: UILayout, context: Context):
             for pair in rows:
                 ui.paired(settings, *pair)
             ui.prop(settings, "sun_saturation" if is_day else "moon_saturation")
+            if has_atmosphere:
+                ui.prop(settings, "halo_enabled")
+                if effective.halo_enabled:
+                    ui.prop(settings, "sun_halo_strength" if is_day else "moon_halo_strength")
             celestial_tone = settings.column(align=True)
             if (root is None or controller is None
                     or controller.get(sky_color.CELESTIAL_MARKER) == sky_color.CELESTIAL_VERSION):
@@ -463,9 +487,27 @@ def draw(layout: UILayout, context: Context):
                     "stars_density",
                     "stars_size",
                     "stars_speed",
+                    *(("stars_direction",) if has_atmosphere else ()),
                     "stars_fade",
                     "stars_transition",
                 )
+            if has_atmosphere:
+                aurora = ui.section(celestial, "aurora_open", "MOD_WAVE")
+                if aurora is not None:
+                    ui.prop(aurora, "aurora_enabled")
+                    if effective.aurora_enabled:
+                        ui.fields(
+                            aurora, "aurora_strength", "aurora_brightness", "aurora_blocky", "aurora_speed",
+                            "aurora_fade", "aurora_transition",
+                        )
+                        ui.paired(aurora, ("aurora_color_bottom", "底色"), ("aurora_color_top", "顶色"))
+
+    if has_atmosphere:
+        atmosphere = ui.section(box, "atmosphere_open", "LIGHT_SUN")
+        if atmosphere is not None:
+            ui.fields(atmosphere, "oklch_strength", "overcast", "rain")
+            # Halo controls moved into sun/moon sections above.
+
 
     eevee = scene.render.engine.startswith("BLENDER_EEVEE")
     volume = ui.section(box, "volume_open", "VOLUME_DATA")

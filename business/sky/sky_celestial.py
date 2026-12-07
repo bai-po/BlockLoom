@@ -23,6 +23,7 @@ def _digest(image):
 
 def _uv_role(node, controller):
     """Separate Sun projection from the Moon's native eight-phase atlas."""
+    from . import sky_schema
     from .sky import _native_expression
     from .sky_repair import matches
 
@@ -36,7 +37,7 @@ def _uv_role(node, controller):
             and tuple(source.inputs["Scale"].default_value) == (.25, .5, 1.)
             and tuple(source.inputs["Rotation"].default_value) == (0., 0., 0.) and all(
         any(matches(node.id_data, source.inputs[1].path_from_id("default_value"), formula,
-                    [("phase", controller, '["月相"]')], index)
+                    [("phase", controller, sky_schema.native_path(controller, "月相"))], index)
             for formula in {expression, _native_expression(expression)})
         for index, expression in enumerate(("(phase%4)*0.25", "0.5 if phase>=4 else 0.0"))
     )):

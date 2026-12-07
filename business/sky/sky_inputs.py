@@ -14,6 +14,7 @@ from .sky_schema import (
     RANGES,
     SOFT_RANGES,
     SPEED_ITEMS,
+    V6_DESCRIPTIONS,
 )
 
 PREFIX = "oxal_mc_studio_sky_input__"
@@ -78,9 +79,9 @@ def configure(scene, name, value, index=None):
         value = tuple(value)
     scene[field] = value
     caption,default,_ = PARAMETERS.get(name,(name,value,name))
-    settings: dict[str, Any] = {"description":caption}
+    settings: dict[str, Any] = {"description": V6_DESCRIPTIONS.get(name, caption)}
     if not existing:
-        settings["default"] = value
+        settings["default"] = default if name in V6_DESCRIPTIONS else value
     if name in COLOR_KEYS:
         settings.update(subtype="COLOR", min=0.0, max=1.0, soft_min=0.0, soft_max=1.0, default=default)
     elif isinstance(default,str):

@@ -11,7 +11,8 @@
     "sun_mesh": [
       "1acea2bef4abe443120210411f3b11fdfd691dfe3cc97c56fa296f4cfc535a1c",
       "cf2029f4fab987c986d069a5a0c512239f34c06aac75a0a83b050e4e16b62638",
-      "cf5c53f287cb3149219c2bcbd7dd2f356e6eb5c34a09e4c86e5a4933a87c70ad"
+      "cf5c53f287cb3149219c2bcbd7dd2f356e6eb5c34a09e4c86e5a4933a87c70ad",
+      "321406545e42360749f1272f13eaf6a9fd101a278f76eca1037268ee06b540a6"
     ],
     "moon_mesh": [
       "02f6475e0ce70757b0b89f337d7bb0653d9e3373a625bb3fcd6590123ac7067b",
@@ -19,6 +20,7 @@
       "3fc59b9f55a67275f3e3e270fe48756a1b8f7a6054e11afbdbcce649eb4c56fa"
     ]
   },
+  "celestial_helper_contract_notes": "The Blender 5.3.0 sun helper fingerprint includes two additional Principled BSDF transmission dispersion sockets at default values. It matches the untouched local.31 source opened in Blender 5.3.0.",
   "cloud_render_method_check": {
     "material": "Cloud.001",
     "surface_render_method": "BLENDED",
@@ -86,6 +88,14 @@
     ]
   },
   "derived": [
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "6",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "46ee5da3d1297b82993a294d16437816e6c468198e41d69ffead4e32c2858b31",
+      "sha256": "054ab95b3d2ece01fecdda2ad9ffb4d5f9d4972e1644ec78ff57be22ec31a386",
+      "notes": "Local.31 sky integrated with the approved OKLCH, Mie halos, orbital lighting and tilt, dual-target fog, weather, and eight-sector aurora. The sky-only asset retains Cloud.001. The native archive collection retains the two original celestial helpers and their parent contract fingerprints. The active rig keeps separate helper bindings to the tilted orbits. Celestial193 textures are restored from the declared images at plugin import."
+    },
     {
       "path": "celestial193/sun_3d.webp",
       "sha256": "3f13467a595b06ece04f651e14fc7130d6ac8d6b441c2bd5db202b0499f50445",

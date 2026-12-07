@@ -1,11 +1,19 @@
 """Native daytime and nighttime tints for the owned world background."""
 
-import json
+
 
 import bpy
 
 from .sky_repair import _no_animation, curve, matches, world_contract
-from .sky_schema import CELESTIAL_COLORS, LIGHT_COLOR_SOURCES, PARAMETERS, SKY_COLORS
+from .sky_schema import (
+    CELESTIAL_COLORS,
+    LIGHT_COLOR_SOURCES,
+    PARAMETERS,
+    SKY_COLORS,
+    native_path,
+    param_native,
+    param_path,
+)
 
 MARKER = "blockloom_sky_color_inputs"
 NODE = "BlockLoom · 昼夜天空配色"
@@ -34,11 +42,11 @@ def insertion_point(scene, world, controller):
     if any(other != scene and other.world == world for other in bpy.data.scenes):
         raise ValueError("天空 World 被多个场景共用，未改写配色节点")
     paths = {
-        key: f"[{json.dumps(PARAMETERS[key][2], ensure_ascii=False)}]"
+        key: param_path(controller, key)
         for key in SKY_COLORS
     }
     for key, path in paths.items():
-        if PARAMETERS[key][2] in controller or any(
+        if param_native(controller, key) in controller or any(
             curve(controller, path, index) for index in range(3)
         ):
             raise ValueError("天空已有同名颜色属性或驱动，未覆盖")
@@ -46,9 +54,9 @@ def insertion_point(scene, world, controller):
     if not saturation or saturation.type != "HUE_SAT" or tree.nodes.get(NODE):
         raise ValueError("原生天空饱和度节点已更改，未覆盖世界节点")
     source_variables = [
-        ("t", controller, '["计算时间"]'),
-        ("day", controller, '["白天天空饱和度"]'),
-        ("night", controller, '["夜晚天空饱和度"]'),
+        ("t", controller, native_path(controller, "计算时间")),
+        ("day", controller, native_path(controller, "白天天空饱和度")),
+        ("night", controller, native_path(controller, "夜晚天空饱和度")),
     ]
     if not matches(
         tree,
@@ -92,7 +100,7 @@ def install(scene, world, controller):
             for index in range(3):
                 if curve(controller, path, index):
                     controller.driver_remove(path, index)
-            native = PARAMETERS[key][2]
+            native = param_native(controller, key)
             if native in controller:
                 del controller[native]
         if MARKER in controller:
@@ -100,13 +108,13 @@ def install(scene, world, controller):
 
     try:
         for key in paths:
-            native = PARAMETERS[key][2]
+            native = param_native(controller, key)
             controller[native] = list(PARAMETERS[key][1])
             for index in range(3):
                 _bind_input(scene, controller, key, index)
         for index in range(3):
             variables = [
-                ("t", controller, '["计算时间"]'),
+                ("t", controller, native_path(controller, "计算时间")),
                 ("day", controller, paths["day_color"] + f"[{index}]"),
                 ("night", controller, paths["night_color"] + f"[{index}]"),
             ]
@@ -117,7 +125,7 @@ def install(scene, world, controller):
                 ("dark", "night_start"),
             ):
                 variables.append(
-                    (variable, controller, f'["{PARAMETERS[setting][2]}"]')
+                    (variable, controller, param_path(controller, setting))
                 )
             _driver(rgb, "default_value", TINT_EXPRESSION, variables, index)
         tree.links.new(src, node.inputs[1])
@@ -187,13 +195,13 @@ def celestial_insertion_point(scene, world, controller, root):
     switch, _images = world_contract(world, controller)
     coupled = celestial_is_coupled(controller)
     paths = {
-        key: f"[{json.dumps(PARAMETERS[key][2], ensure_ascii=False)}]"
+        key: param_path(controller, key)
         for key in CELESTIAL_COLORS
     }
     added_paths = {key: path for key, path in paths.items()
                    if not coupled or key in LIGHT_COLOR_SOURCES}
     for key, path in added_paths.items():
-        if PARAMETERS[key][2] in controller or any(
+        if param_native(controller, key) in controller or any(
             curve(controller, path, index) for index in range(3)
         ):
             raise ValueError("天空已有同名日月颜色属性或驱动，未覆盖")
@@ -241,7 +249,7 @@ def celestial_insertion_point(scene, world, controller, root):
                 or any(other != scene and other.objects.get(light.name) == light for other in bpy.data.scenes)):
             raise ValueError(f"{body}灯光不可编辑或被共用，未覆盖其它灯光")
         _no_animation(data, {"color"})
-        native = [("sat", controller, f'["{PARAMETERS[sat_key][2]}"]')]
+        native = [("sat", controller, param_path(controller, sat_key))]
         for i, channel in enumerate(native_rgb):
             expression = f"max(0,min(1,{gray}+({channel}-{gray})*2*sat))"
             old_path = paths[key] + f"[{i}]"
@@ -297,7 +305,7 @@ def install_celestial(scene, world, controller, *, root, plan=None):
             for index in range(3):
                 if curve(controller, path, index):
                     controller.driver_remove(path, index)
-            native = PARAMETERS[key][2]
+            native = param_native(controller, key)
             if native in controller:
                 del controller[native]
         if old_marker is not None:
@@ -307,7 +315,7 @@ def install_celestial(scene, world, controller, *, root, plan=None):
 
     try:
         for key in added_paths:
-            native = PARAMETERS[key][2]
+            native = param_native(controller, key)
             controller[native] = list(PARAMETERS[key][1])
             for index in range(3):
                 _bind_input(scene, controller, key, index)

@@ -2,13 +2,14 @@
 
 import bpy
 
+from ...util.resources import ASSET_ID
 from . import sky_legacy_v1
 from .sky_schema import PARAMETERS
 
 
 def active_controls(scene):
     world = scene.world
-    if not world:
+    if not world or world.get(ASSET_ID) == "oxal.sky":
         return None
     scene_inputs = world.get("oxal_lib_asset_id") == "oxal.sky" and world.get("oxal_lib_asset_version") in sky_legacy_v1.VERSIONS
     if not scene_inputs and not world.get("oxal_wxr_sky_world"):
@@ -17,7 +18,8 @@ def active_controls(scene):
         roots = [c for c in scene.collection.children_recursive
                  if c.get("oxal_lib_sky_root") and c.get("oxal_lib_sky_world") == world]
     else:
-        roots = [c for c in scene.collection.children_recursive if c.get("oxal_wxr_sky")]
+        roots = [c for c in scene.collection.children_recursive
+                 if c.get("oxal_wxr_sky") and c.get(ASSET_ID) != "oxal.sky"]
     if len(roots) != 1:
         raise ValueError("旧天空的 World 与当前场景缺少唯一的天空合集")
     candidates = [o for o in roots[0].all_objects if o.get("oxal_sky_controller")]
