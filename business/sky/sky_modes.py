@@ -8,6 +8,7 @@ from ...util.ownership import require_owned
 from ...util.resources import INSTANCE, VERSION
 from . import sky_schema, sky_state
 
+CLOUD_TYPES = {"ORIGINAL": 0, "SOFT": 1, "BLOCKY": 2, "ANIME": 3}
 MODES = {"LIGHT": "cloud_light", "ADVANCED": "cloud_advanced", "SHADOW": "cloud_shadow"}
 
 
@@ -38,6 +39,7 @@ def actual_structure(controller):
     return {
         name: controller[sky_schema.param_native(controller, name)]
         for name in sky_schema.CLOUD_STRUCTURE_KEYS
+        if sky_schema.param_native(controller, name) in controller
     }
 
 
@@ -52,6 +54,8 @@ def normalize_modes(settings):
 
 def require_cache(scene, settings):
     """Backstop every structural entry; presets cannot silently raise a cache."""
+    if settings.get("cloud_type", 0) >= 2:
+        return
     shadow = settings["cloud_enabled"] and (
         settings["cloud_advanced"] or settings["cloud_shadow"] or (
             not settings["cloud_shadow_auto"] and settings["cloud_light_shadow"]))
@@ -67,7 +71,7 @@ def request(scene, intent):
     """Read-only click-time plan. No pending request or scene write is created."""
     from . import sky, sky_linking, sky_repair
 
-    if intent not in {*MODES, "MASTER", "REPAIR", "LIGHT_SHADOW_AUTO", "LIGHT_SHADOW"}:
+    if intent not in {*MODES, *CLOUD_TYPES, "MASTER", "REPAIR", "LIGHT_SHADOW_AUTO", "LIGHT_SHADOW"}:
         raise ValueError("未知天空模式")
     root = sky.root_for(scene)
     if root is None:
@@ -79,9 +83,13 @@ def request(scene, intent):
     if intent == "REPAIR":
         sky_repair.preflight(scene, root, controller)
     else:
-        if root.get(VERSION) != sky.RESOURCE_VERSION:
+        if root.get(VERSION) not in sky.MODERN_VERSIONS:
             raise ValueError("请先点击“修复已有 Beta 天空”，再切换云模式")
-        if intent in MODES:
+        if intent in CLOUD_TYPES:
+            if root.get(VERSION) != sky.RESOURCE_VERSION:
+                raise ValueError("请先升级天空，再切换云类型")
+            after["cloud_type"] = CLOUD_TYPES[intent]
+        elif intent in MODES:
             key = MODES[intent]
             enabled = not bool(before[key])
             for name in MODES.values():
@@ -95,9 +103,10 @@ def request(scene, intent):
     eevee = scene.render.engine.startswith("BLENDER_EEVEE")
     if intent != "REPAIR":
         after, _old, _changed = sky.cloud_structure_plan(scene, root, controller, after)
-    if after["cloud_advanced"] and not eevee:
+    tiled_clouds = after.get("cloud_type", 0) < 2
+    if tiled_clouds and after["cloud_advanced"] and not eevee:
         raise ValueError("高级云光照仅用于 Eevee；未切换渲染引擎")
-    needs_shadow = after["cloud_enabled"] and (
+    needs_shadow = tiled_clouds and after["cloud_enabled"] and (
         after["cloud_shadow"] or after["cloud_advanced"]
         or (not after["cloud_shadow_auto"] and after["cloud_light_shadow"])
     )
@@ -149,9 +158,9 @@ def execute(scene, options: Mapping[str, object]):
         if old_cache is not None and selected != old_cache:
             scene.eevee.shadow_pool_size = selected
         values = getattr(scene, sky_state.VALUES)
-        for name in sky_schema.CLOUD_STRUCTURE_KEYS:
+        for name, value in current["after"].items():
             if name not in sky.CLOUD_WINDOW_KEYS:
-                setattr(values, name, current["after"][name])
+                setattr(values, name, value)
         if current["intent"] == "REPAIR":
             result = sky_repair.apply(scene, root, controller, current["after"])
         else:

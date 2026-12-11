@@ -42,13 +42,18 @@ def plan(root, controller, settings):
         # Previous Betas always excluded receivers and removed the blocker
         # pointer in shadow mode. Recognize that exact generated layout only.
         version = root.get(sky.VERSION)
-        current_shadow = bool(controller[sky.param_native(controller, "cloud_enabled")] and controller[sky.native_name(controller, "云阴影")])
+        cloud_type = controller.get(sky.param_native(controller, "cloud_type"), 0)
+        current_shadow = bool(
+            cloud_type < 2 and controller[sky.param_native(controller, "cloud_enabled")]
+            and controller[sky.native_name(controller, "云阴影")]
+        )
         expected = "EXCLUDE" if version in {"2", "3"} or not current_shadow else "INCLUDE"
         if any(state != expected for state in before[1]):
             raise ValueError("太阳／月光云层链接状态已自定义，未覆盖用户受光设置")
         # local.31 shadow mode lights the cloud bodies with Sun/Moon directly.
         # Both native link pointers stay on the same authored cloud collection.
-        state = "INCLUDE" if settings["cloud_enabled"] and settings["cloud_shadow"] else "EXCLUDE"
+        shadow = settings.get("cloud_type", 0) < 2 and settings["cloud_enabled"] and settings["cloud_shadow"]
+        state = "INCLUDE" if shadow else "EXCLUDE"
         after = (group, (state,) * len(before[1]))
         result.append((key, light, before, after))
         groups.add(group)

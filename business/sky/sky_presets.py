@@ -16,12 +16,13 @@ from .sky_schema import (
     LIGHT_COLOR_SOURCES,
     NEUTRAL_COLOR,
     V6_PARAMETERS,
+    V7_PARAMETERS,
     validated,
 )
 from .sky_state import SLOT_COUNT, VALUES, effective_snapshot
 
 FORMAT = "oxal-lib-sky"
-FORMAT_VERSION = 5
+FORMAT_VERSION = 7
 MAX_BYTES = 131072
 
 
@@ -49,6 +50,8 @@ def read(path: Path) -> dict:
         parameters = {**{key: parameters.get(source) for key, source in LIGHT_COLOR_SOURCES.items()}, **parameters}
     if data["version"] <= 5:
         parameters = {**{key: default for key, (_, default, _) in V6_PARAMETERS.items()}, **parameters}
+    if data["version"] <= 5:
+        parameters = {**{key: default for key, (_, default, _) in V7_PARAMETERS.items()}, **parameters}
     return {
         "name": str(data.get("name", path.stem))[:120],
         "parameters": validated(parameters),

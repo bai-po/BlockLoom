@@ -5,6 +5,7 @@ Source: asset/sky/oxal_sky.blend and its provenance in SOURCE.json.
 """
 
 import ast
+import hashlib
 import json
 import logging
 import math
@@ -44,6 +45,7 @@ from ...util.resources import (
 from . import sky_color, sky_inputs, sky_state
 from .sky_schema import (
     AURORA_COLORS,
+    BLOCKY_LAYER_PARAMETERS,
     CELESTIAL_COLORS,
     CLOUD_STRUCTURE_KEYS,
     COLOR_KEYS,
@@ -51,6 +53,7 @@ from .sky_schema import (
     RANGES,
     SKY_COLORS,
     V6_PARAMETERS,
+    V7_PARAMETERS,
     native_name,
     native_path,
     param_native,
@@ -60,8 +63,8 @@ from .sky_schema import (
 )
 
 RESOURCE_ID = "oxal.sky"
-RESOURCE_VERSION = "6"
-MODERN_VERSIONS = {"4", "5", RESOURCE_VERSION}
+RESOURCE_VERSION = "7"
+MODERN_VERSIONS = {"4", "5", "6", RESOURCE_VERSION}
 SUPPORTED_RESOURCE_VERSIONS = {"2", "3", *MODERN_VERSIONS}
 POLICY = "ACTIVATE_EXISTING"
 SCOPE = "scene"
@@ -74,7 +77,16 @@ PREVIOUS_WORLD_EMPTY = "oxal_mc_studio_sky_previous_was_empty"
 TEMPLATE_MESHES = ("OXAL_CloudTemplate_Low", "OXAL_CloudTemplate_High")
 V6_SOURCE = "oxal_mc_studio_sky_source_v6"
 CLOUD_WINDOW_KEYS = ("cloud_distance", "cloud_shadow_distance")
+DEFAULT_CLOUD_TYPE = 2  # 方块棉花糖云
 CLOUD_TEMPLATES = "oxal_mc_studio_cloud_templates"
+STYLE_COLLECTIONS = "oxal_sky_v7_cloud_collections"
+STYLE_MATERIALS = "oxal_sky_v7_cloud_materials"
+CLOUD_VIEW_REVISION = "oxal_sky_cloud_view_revision"
+CLOUD_VIEW_REVISIONS = {"2": 3, "3": 1}
+WORLD_SHADER_REVISION = "oxal_sky_world_shader_revision"
+CURRENT_WORLD_SHADER = 1
+BLOCKY_EXTENT_SCALE = "min(max(n, 2), 8) * (400.0 / 5400.0)"
+TILE_SIGNATURE = "oxal_sky_tile_signature"
 SAFE_FUNCTIONS = {
     "abs",
     "min",
@@ -238,7 +250,9 @@ def _scene_input_bindings(scene, controller):
     }
     for key in PARAMETERS:
         native = param_native(controller, key)
-        if key in V6_PARAMETERS and controller.get(VERSION) != RESOURCE_VERSION and native not in controller:
+        if key in BLOCKY_LAYER_PARAMETERS and native not in controller:
+            continue
+        if key in (V6_PARAMETERS | V7_PARAMETERS) and controller.get(VERSION) != RESOURCE_VERSION and native not in controller:
             continue
         if key in CLOUD_STRUCTURE_KEYS and not (key == "cloud_light" and controller.get(VERSION) == "2"):
             continue
@@ -403,6 +417,8 @@ def _bind_parameters(scene, controller):
     )
     for key, (_caption, default, _native) in PARAMETERS.items():
         native = param_native(controller, key)
+        if key in BLOCKY_LAYER_PARAMETERS and native not in controller:
+            continue
         if key in AURORA_COLORS:
             controller[native] = list(default)
             for index in range(3):
@@ -631,7 +647,7 @@ def _cloud_mesh(transaction, template, layer, ix, iy, material=None):
 
 
 def _cloud_domains(settings):
-    if not settings["cloud_enabled"]:
+    if not settings["cloud_enabled"] or settings.get("cloud_type", 0) >= 2:
         return {}
     result = {"view": int(settings["cloud_distance"])}
     if settings["cloud_shadow"] or (settings["cloud_advanced"] if settings["cloud_shadow_auto"] else settings["cloud_light_shadow"]):
@@ -752,6 +768,41 @@ def _simplify_periodic_sampling(updates):
     return rollback
 
 
+def _tile_signature(obj, controller):
+    from .sky_contracts import _drivers
+
+    geometry = [[tuple(vertex.co) for vertex in obj.data.vertices],
+                [tuple(poly.vertices) for poly in obj.data.polygons],
+                [[tuple(item.uv) for item in layer.data] for layer in obj.data.uv_layers]]
+    # Geometry sampling drivers are maintained by the existing exact periodic-sampling contract.
+    drives = [entry for entry in _drivers(obj, {controller: "CONTROLLER"})
+              if not entry[0].startswith("modifiers[")]
+    payload = [geometry, drives, [(item.name, item.type) for item in obj.modifiers]]
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+def _validate_tile_sources(root, obj, settings):
+    description = root[CLOUD_TEMPLATES][obj["oxal_cloud_layer"]]
+    groups = tuple(saved["group"] for saved in description["modifiers"])
+    if tuple(modifier.node_group for modifier in obj.modifiers) != groups:
+        raise ValueError("待替换云的节点组引用已改动：" + obj.name)
+    slots = tuple(slot.material for slot in obj.material_slots)
+    if any(slot.link != "DATA" for slot in obj.material_slots):
+        raise ValueError("待替换云含对象专属材质插槽：" + obj.name)
+    if obj["oxal_mc_studio_cloud_domain"] == "shadow":
+        if (len(slots) != 1 or slots[0] is None or not owns(root, slots[0])
+                or not slots[0].get("oxal_mc_studio_cloud_shadow_only")):
+            raise ValueError("待替换云的阴影材质已改动：" + obj.name)
+    else:
+        base = tuple(description["mesh"].materials)
+        expected = base
+        if settings.get("cloud_type") == 1:
+            soft = root[STYLE_MATERIALS]["advanced" if settings["cloud_advanced"] else "normal"]
+            expected = tuple(soft for _ in base)
+        if slots != expected:
+            raise ValueError("待替换云的材质已改动：" + obj.name)
+
+
 def _create_cloud_tiles(root, controller, settings, transaction, changed_domains=None):
     descriptions = root.get(CLOUD_TEMPLATES)
     if descriptions is None:
@@ -762,8 +813,11 @@ def _create_cloud_tiles(root, controller, settings, transaction, changed_domains
     if changed_domains is not None:
         needed = {domain: size for domain, size in needed.items() if domain in changed_domains}
     shadow_material = _cloud_shadow_material(transaction) if "shadow" in needed else None
+    view_material = None
+    if "view" in needed and settings.get("cloud_type") == 1:
+        view_material = root[STYLE_MATERIALS]["advanced" if settings["cloud_advanced"] else "normal"]
     created = []
-    domains: list[tuple[str, int, Any]] = [(domain, size, shadow_material if domain == "shadow" else None)
+    domains: list[tuple[str, int, Any]] = [(domain, size, shadow_material if domain == "shadow" else view_material)
                                         for domain, size in needed.items()]
     for layer in ("low", "high"):
         description = descriptions[layer]
@@ -815,11 +869,18 @@ def _create_cloud_tiles(root, controller, settings, transaction, changed_domains
                     variables = [("x", obj, '["oxal_mc_studio_cloud_x"]'),
                                  ("angle", controller, native_path(controller, "云旋转角度"))]
                     bx, by = description["location"][:2]
-                    _driver(obj, "location", f"{bx}+{delta}*cos(angle*pi/180)", variables, 0)
-                    _driver(obj, "location", f"{by}+{delta}*sin(angle*pi/180)", variables, 1)
+                    local_x, local_y = f"{bx}+{delta}*cos(angle*pi/180)", f"{by}+{delta}*sin(angle*pi/180)"
+                    y_path = param_path(controller, "cloud_offset_y")
+                    if param_native(controller, "cloud_offset_y") in controller:
+                        variables.append(("y", controller, y_path))
+                        local_x += "-y*sin(angle*pi/180)"
+                        local_y += "+y*cos(angle*pi/180)"
+                    _driver(obj, "location", local_x, variables, 0)
+                    _driver(obj, "location", local_y, variables, 1)
                     _driver(obj, "location", f"height+{106 if layer == 'low' else 300}",
                             [("height", controller, native_path(controller, "云高度"))], 2)
-                    _driver(obj, "rotation_euler", "angle*pi/180", variables[1:], 2)
+                    _driver(obj, "rotation_euler", "angle*pi/180", variables[1:2], 2)
+                    obj[TILE_SIGNATURE] = _tile_signature(obj, controller)
                     created.append((obj, description["collection"]))
     return created
 
@@ -833,7 +894,54 @@ def _cloud_pool(root, controller, templates, transaction):
     for obj, collection in created:
         collection.objects.link(obj)
     transaction.remove(existing)
+    _link_style(root, settings)
     root["oxal_mc_studio_cloud_structure"] = json.dumps(settings)
+
+
+def _style_collection(root, settings):
+    number = str(settings.get("cloud_type", 0))
+    if not settings["cloud_enabled"] or number not in {"2", "3"}:
+        return None
+    return root[STYLE_COLLECTIONS][number]
+
+
+def cloud_materials_need_upgrade(root):
+    styles = root.get(STYLE_COLLECTIONS)
+    return (
+        not hasattr(styles, "keys") or set(styles.keys()) != CLOUD_VIEW_REVISIONS.keys()
+        or any(not isinstance(styles[key], bpy.types.Collection)
+               or styles[key].get(CLOUD_VIEW_REVISION) != revision
+               for key, revision in CLOUD_VIEW_REVISIONS.items())
+    )
+
+
+def world_shader_needs_upgrade(root):
+    world = root.get(WORLD_REFERENCE)
+    return isinstance(world, bpy.types.World) and world.get(WORLD_SHADER_REVISION) != CURRENT_WORLD_SHADER
+
+
+def cloud_view_needs_upgrade(root):
+    """Compatibility entry used by the panel for the managed sky's visual revisions."""
+    return cloud_materials_need_upgrade(root) or world_shader_needs_upgrade(root)
+
+
+def _link_style(root, settings):
+    if STYLE_COLLECTIONS not in root:
+        return
+    active = _style_collection(root, settings)
+    for collection in root[STYLE_COLLECTIONS].values():
+        linked = collection in root.children.values()
+        if collection == active and not linked:
+            root.children.link(collection)
+        elif linked and collection != active:
+            root.children.unlink(collection)
+
+
+def _structure_keys(controller):
+    return tuple(
+        name for name in CLOUD_STRUCTURE_KEYS
+        if name not in V7_PARAMETERS or param_native(controller, name) in controller
+    )
 
 
 class _CloudCreation:
@@ -879,15 +987,29 @@ def cloud_structure_plan(scene, root, controller, settings):
     from .sky_repair import _no_animation, curve
 
     settings = normalize_modes(settings)
+    structure_keys = _structure_keys(controller)
+    if "cloud_type" not in structure_keys and settings.pop("cloud_type", 0):
+        raise ValueError("请先升级天空，再切换云类型")
     lighting_plan(root, controller, settings)
-    _no_animation(controller, {param_path(controller, name) for name in CLOUD_STRUCTURE_KEYS})
-    for name in CLOUD_STRUCTURE_KEYS:
+    _no_animation(controller, {param_path(controller, name) for name in structure_keys})
+    for name in structure_keys:
         native = param_native(controller, name)
         if curve(controller, f'[{json.dumps(native, ensure_ascii=False)}]') is not None:
             raise ValueError("云结构输入已有用户驱动，未覆盖：" + native)
     previous_settings = json.loads(root["oxal_mc_studio_cloud_structure"])
     before, after = _cloud_domains(previous_settings), _cloud_domains(settings)
     changed_domains = {domain for domain in {*before, *after} if before.get(domain) != after.get(domain)}
+    if "view" in after and (
+        previous_settings.get("cloud_type", 0) != settings.get("cloud_type", 0)
+        or settings.get("cloud_type") == 1 and previous_settings["cloud_advanced"] != settings["cloud_advanced"]
+    ):
+        changed_domains.add("view")
+    if STYLE_COLLECTIONS in root:
+        style_collections = tuple(root[STYLE_COLLECTIONS].values())
+        require_owned(root, (*style_collections, *(obj for c in style_collections for obj in c.objects)))
+        if any(c in other.collection.children_recursive for c in style_collections
+               for other in bpy.data.scenes if other != scene):
+            raise ValueError("云样式用于其它场景，未改变用户数据")
     members = tuple(o for o in root.all_objects if o.get("oxal_mc_studio_cloud_tile"))
     require_owned(root, (controller, *members))
     if any(item.library or item.override_library for item in members):
@@ -900,6 +1022,18 @@ def cloud_structure_plan(scene, root, controller, settings):
     old = tuple(o for o in members if o.get("oxal_mc_studio_cloud_domain") in changed_domains)
     if old:
         require_no_external_users(scene, root, old)
+        for obj in old:
+            _no_animation(obj)
+            if obj.constraints or obj.data.shape_keys or any(modifier.type != "NODES" for modifier in obj.modifiers):
+                raise ValueError("待替换的云对象含自定义约束、形态键或修改器：" + obj.name)
+            _validate_tile_sources(root, obj, previous_settings)
+            if TILE_SIGNATURE in obj:
+                try:
+                    intact = obj[TILE_SIGNATURE] == _tile_signature(obj, controller)
+                except (TypeError, ValueError, SyntaxError) as error:
+                    raise ValueError("待替换的云对象含自定义网格或驱动：" + obj.name) from error
+                if not intact:
+                    raise ValueError("待替换的云对象含自定义网格或驱动：" + obj.name)
     _periodic_sampling_updates(root, controller, excluded=old)
     return settings, old, changed_domains
 
@@ -917,7 +1051,7 @@ def replace_cloud_structure(scene, settings):
     links = sky_linking.plan(root, controller, settings)
     require_cache(scene, settings)
     registry = dict(root[REGISTRY].items())
-    previous = {name: controller[param_native(controller, name)] for name in CLOUD_STRUCTURE_KEYS}
+    previous = {name: controller[param_native(controller, name)] for name in _structure_keys(controller)}
     previous_structure = root["oxal_mc_studio_cloud_structure"]
     next_structure = json.dumps(settings)
     sampling_updates = _periodic_sampling_updates(root, controller, excluded=old)
@@ -930,10 +1064,11 @@ def replace_cloud_structure(scene, settings):
         for name, value in settings.items():
             controller[param_native(controller, name)] = value
         sky_linking.apply(links)
+        _link_style(root, settings)
         for obj, collection in created:
             collection.objects.link(obj)
         for item in transaction.owned:
-            item[ASSET_ID], item[VERSION], item[INSTANCE] = RESOURCE_ID, RESOURCE_VERSION, root[INSTANCE]
+            item[ASSET_ID], item[VERSION], item[INSTANCE] = RESOURCE_ID, root[VERSION], root[INSTANCE]
         seal_owned(root, transaction.owned)
         controller.update_tag()
         resolve_view_layer(scene).update()
@@ -942,6 +1077,7 @@ def replace_cloud_structure(scene, settings):
         if sampling_rollback is not None:
             sampling_rollback()
         sky_linking.apply(links, restore=True)
+        _link_style(root, json.loads(previous_structure))
         root[REGISTRY] = registry
         for name, value in previous.items():
             controller[param_native(controller, name)] = value
@@ -957,7 +1093,12 @@ def replace_cloud_structure(scene, settings):
         # structure/inputs and leave unused registered IDs for the next explicit
         # cleanup, rather than making callers restore unrecoverable old values.
         logger.exception("Unused owned sky cleanup was postponed after cloud structure replacement")
-    return f"已应用云结构：可见 {settings['cloud_distance']}×{settings['cloud_distance']}；关闭及范围外对象已移除"
+    if not settings["cloud_enabled"]:
+        return "已关闭云"
+    active_style = _style_collection(root, settings)
+    if active_style is not None:
+        return f"已切换至{active_style.name}"
+    return f"已应用云范围：{settings['cloud_distance']}×{settings['cloud_distance']}"
 
 
 def cloud_angle_contract(controller, *, automatic=True):
@@ -1247,7 +1388,12 @@ class SkyTool:
             raise ValueError("天空创建标识已存在，未重复创建")
         from .sky_modes import normalize_modes, require_cache
 
-        initial_settings = normalize_modes(snapshot(getattr(scene, sky_state.VALUES)))
+        values = getattr(scene, sky_state.VALUES)
+        # Drawing the sidebar can create the RNA group before any cloud choice is saved.
+        has_saved_cloud_type = "cloud_type" in values or sky_inputs.key("cloud_type") in scene
+        initial_settings = normalize_modes(snapshot(values))
+        if not has_saved_cloud_type:
+            initial_settings["cloud_type"] = DEFAULT_CLOUD_TYPE
         require_cache(scene, initial_settings)
         stored_inputs = sky_state.capture_inputs(scene)
         input_migration = sky_inputs.migration_plan(scene)
@@ -1268,7 +1414,6 @@ class SkyTool:
                     raise ValueError("内置天空缺少 v6 原生资源标识")
                 world = worlds[WORLD_NAME]
                 root[WORLD_REFERENCE] = world
-                values = getattr(scene, sky_state.VALUES)
                 for name in CLOUD_STRUCTURE_KEYS:
                     setattr(values, name, initial_settings[name])
                 if hours is not None:
@@ -1466,7 +1611,7 @@ class SkyTool:
             try:
                 values = getattr(scene, sky_state.VALUES)
                 for key, (_, default, _) in PARAMETERS.items():
-                    setattr(values, key, default)
+                    setattr(values, key, DEFAULT_CLOUD_TYPE if key == "cloud_type" else default)
                 values.preset_keyframes = False
                 if root_for(scene) is not None:
                     replace_cloud_structure(scene, {name: getattr(values, name) for name in CLOUD_STRUCTURE_KEYS})

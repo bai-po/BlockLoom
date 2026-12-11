@@ -4,7 +4,7 @@ import bpy
 
 from ...util.resources import ASSET_ID
 from . import sky_legacy_v1
-from .sky_schema import PARAMETERS
+from .sky_schema import param_native
 
 
 def active_controls(scene):
@@ -54,7 +54,7 @@ def active_controls(scene):
 
 def input_path(owner, field):
     if isinstance(owner, bpy.types.Object):
-        native = PARAMETERS[field][2]
+        native = param_native(owner, field)
         if native in owner:
             return '["' + bpy.utils.escape_identifier(native) + '"]'
     elif owner.bl_rna.properties.get(field):

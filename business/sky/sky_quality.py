@@ -17,7 +17,7 @@ def lights_for(scene):
     from .sky_repair import roles_for
 
     root = sky.root_for(scene)
-    if root is None or root.get(VERSION) != sky.RESOURCE_VERSION:
+    if root is None or root.get(VERSION) not in {"6", sky.RESOURCE_VERSION}:
         raise ValueError("请先加载或修复当前 Beta 天空")
     lights = tuple(obj for obj in root.all_objects if obj.type == "LIGHT")
     if len(lights) != 3:

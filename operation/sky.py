@@ -89,6 +89,10 @@ class OXALMCSTUDIO_OT_sky_cloud_mode(Operator):
     bl_label = "云模式 / 修复已有 Beta 天空"
 
     mode: EnumProperty(items=(
+        ("ORIGINAL", "原版云", "使用原版云材质"),
+        ("SOFT", "EEVEE 柔光云", "使用柔光云材质"),
+        ("BLOCKY", "方块棉花糖云", "切换至两层方块棉花糖云"),
+        ("ANIME", "动漫云", "切换至动漫积云"),
         ("MASTER", "启用云", "点击立即应用总开关"),
         ("LIGHT", "普通云光照", "互斥模式"),
         ("ADVANCED", "Eevee 高级云光照", "互斥模式"),

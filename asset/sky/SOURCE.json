@@ -93,7 +93,7 @@
       "resource_version": "6",
       "blender_version": "4.5.14 LTS",
       "source_sha256": "46ee5da3d1297b82993a294d16437816e6c468198e41d69ffead4e32c2858b31",
-      "sha256": "054ab95b3d2ece01fecdda2ad9ffb4d5f9d4972e1644ec78ff57be22ec31a386",
+      "sha256": "dbf956eb16eb8c6508006754955255d0a3df7058440a0da5fbb071f706f7d357",
       "notes": "Local.31 sky integrated with the approved OKLCH, Mie halos, orbital lighting and tilt, dual-target fog, weather, and eight-sector aurora. The sky-only asset retains Cloud.001. The native archive collection retains the two original celestial helpers and their parent contract fingerprints. The active rig keeps separate helper bindings to the tilted orbits. Celestial193 textures are restored from the declared images at plugin import."
     },
     {
@@ -125,6 +125,107 @@
         95.9866,
         95.9866
       ]
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "89ee42e5bfc6b9bd36c7aaca87eaed9752bf7f7891fecb3e8e38c7a3eea80c6e",
+      "sha256": "11b3a808419cd15e9bdaf6841eb054cd911a7200d211ede7b7220d1392d20915",
+      "notes": "Keeps the optimized single-quad 8-step aurora and existing base World, fog and celestial graph. Adds the original two-layer marshmallow and recovered natural density-field clouds, both EEVEE soft-cloud materials, and the star/Milky Way group with visible lunar disk occlusion.",
+      "reference_sha256": {
+        "recovered_clouds": "163eaaf4b60a1c54b01a25c3ed92a2ef74c0c586d3e628f9ecacbcec3e036ebf",
+        "soft_cloud_normal_and_star_group": "23f5b0c4d0a26cb1028cad6df9403311c61bb266d3b53438dcf7ec78840742b5",
+        "soft_cloud_advanced": "5ebc5133598be95189505f10afa99f6376c57619cb79e3da5309dbbb69fbe417"
+      }
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "11b3a808419cd15e9bdaf6841eb054cd911a7200d211ede7b7220d1392d20915",
+      "sha256": "baa93a743f0911c44f1d78123c5fb8001b95178981488d9110ace759e523ebd5",
+      "notes": "Restores the verified natural-cloud reference at 32 samples in four eight-sample slabs. Keeps the original packed density field, sampling transforms, altitude and motion, near-horizon and distance fade, marshmallow clouds, soft materials, star and moon changes, and single-face aurora. The standalone resource includes the native cloud visibility toggle used by the authored drivers.",
+      "candidate_before_native_cloud_toggle_sha256": "66d16dd16c4d5f7898be66e22a30a5974ffd56452a8c108a89cbe670474c2a63"
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "baa93a743f0911c44f1d78123c5fb8001b95178981488d9110ace759e523ebd5",
+      "sha256": "3c18eae085aa1d68c1d78a972abc8c454ee5456037063c21e2460b596f669aa9",
+      "notes": "Adds independent marshmallow layer controls, including horizontal cloud size with its original scale as the default, and broad plus concentrated forward scattering from the sun and moon. The marshmallow and anime carriers integrate the part of the cloud ahead of the camera and fade before the active camera's far clip. Anime uses two 16-sample integration passes with direct alpha compositing and a warp of the existing packed density field. The eight-step aurora retains its original calibration through the default blockiness and extends the coarse end of that control."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "3c18eae085aa1d68c1d78a972abc8c454ee5456037063c21e2460b596f669aa9",
+      "sha256": "7fe207db3d786d4483f98599478dc79c8c8c3d574cf70dab0ae65b5fdd4fa49b",
+      "notes": "The marshmallow and anime cloud materials use the actual view transform to match the active camera before using its clipping planes. A free 3D viewport uses the standard 1000 m horizon-fade reference because its configured far plane is not exposed to shader nodes. The native controls, proxy meshes, density fields, lighting and other sky effects are retained."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "7fe207db3d786d4483f98599478dc79c8c8c3d574cf70dab0ae65b5fdd4fa49b",
+      "sha256": "7917442f725c1d3dc0085e437522e117cb81a0793f3724357d60fe37bd2ffb82",
+      "notes": "Marshmallow cloud view revision 2 uses packed periodic local scale fields to resize connected cloud features about their existing positions. The original 1024 m field period and both layer elevations are retained. The sun and moon forward lobes are joined by an elevation-weighted backward lobe using the existing integrated optical depth. There are eight low and five high optical samples and two anchor texture lookups. The anime, soft and classic cloud materials retain their previous graphs."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "7917442f725c1d3dc0085e437522e117cb81a0793f3724357d60fe37bd2ffb82",
+      "sha256": "bd5f8804c7c43913276f7e7417b8dac624b2540345bf98fbada9a693a77d6ccb",
+      "notes": "Marshmallow cloud view revision 3 drives the physical carrier width from a shared native range control at 800 m per unit per side. The square edge feathers inside the moving boundary in carrier-local coordinates, separate from the two world-scale cloud fields and the camera clipping fade. The daylight contrast separates the denser cloud cores from direction-weighted thin-cloud transmission. Both cloud sampling counts, the lunar phase and the other cloud types are retained."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "bd5f8804c7c43913276f7e7417b8dac624b2540345bf98fbada9a693a77d6ccb",
+      "sha256": "50a644548a787fd7439b6a4587a35da7796a24365bdae9aee540fa3971946316",
+      "notes": "World shader revision 1 uses native switches to skip star, sun and moon shading at exactly zero strength and to select the base stars when the Milky Way contributes zero. Sun and moon share their common azimuth and tilt transforms."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "50a644548a787fd7439b6a4587a35da7796a24365bdae9aee540fa3971946316",
+      "sha256": "a323c86667647df78b85c3df4d468a6cb462bf28947aabf407b21ac081f6f0f2",
+      "reviewed_preview_sha256": "6de93573e7808d45ed228b52dcb92de50cedbe0911875103385c353966997a74",
+      "notes": "Marshmallow cloud retains the reviewed seven lower and five upper optical samples and the 0.875 phase amplitude. The preview-only A34 comparison material is excluded from the shipped asset. Other sky effects and existing user controls are retained."
     }
-  ]
+  ],
+  "revised_sha256": "a323c86667647df78b85c3df4d468a6cb462bf28947aabf407b21ac081f6f0f2",
+  "revision_note": "v7 keeps the four cloud types, manual local-Y motion, square stars and the Milky Way. It extends the bundled native marshmallow, anime and aurora controls under the same compatible sky identity.",
+  "v6_revision_note": "v6 sky asset: optimized 8-step 0-pow pre-baked single-quad 3D raymarched aurora at Z=420m (4 verts / 1 face, 1x overdraw, 261 nodes vs 624, daytime/off zero-cost culling, 06·11_极光随机种子, user-calibrated 1.0 defaults, 8-phase moon UV anti-bleed, deeper midnight sky)",
+  "v7_effect_upgrade_contracts": [
+    "c91635156133b272a97c91bd4f4f94df75f08966dc0691e06d72f6cba190ac86",
+    "733b2ae11508344bf5a88684da6512cb0e1393a72e3ba6ff13936d2d5ff32232"
+  ],
+  "v7_cloud_view_upgrade_contracts": [
+    "b0837ef062be2b9568180ebc941180fdb0528f2f632ade38e3d421b58cbe0638",
+    "0d2ff84d7f3390e2223931117b145a885c0ae988d15da4e598ca7f4bd070f66d"
+  ],
+  "v7_blocky_cloud_upgrade_contracts": [
+    "20b5d39d16fb888b2de4f34b35291dc0e4c9ba1cf6b74facbf335ef4438cffc4",
+    "9ac8ee96df7287c4ff1f772ed7719670518fdd14239eeab7c8434e457fcc7092"
+  ],
+  "v7_blocky_extent_upgrade_contracts": [
+    "55835ea39175177d381a5861800c75a294414a150e3367e173737908c5b58859",
+    "c9757908748a038e44f1d31ae96223ce1e96427d6f2d8ebb996572eb70d2df02"
+  ],
+  "v6_upgrade_contracts": {
+    "star_group": "35419d28b0babb82651e9e7f035b4a76d1b05e10c4db237f7675ef8d2f72feef",
+    "aurora_old": [
+      "bdf3b67979de91a33df5d458febe2b5ab09a833a0f9f237eacf86a80714cd067",
+      "5335c912d1f4e36cc015a24983e48884c1b8129046a984d4dbe6f8b293e042c8"
+    ],
+    "aurora_optimized": [
+      "ac3c9e417b95623e23d956b310ec139c817ffe8188eb1d1971280aa7d5e0a031",
+      "7973f67a4d8f64a602dd4c1d39b8f2479cc1c520604e3e307286473f27896e08"
+    ]
+  }
 }

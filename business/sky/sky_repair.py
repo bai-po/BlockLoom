@@ -1,7 +1,9 @@
 """Validate owned Beta skies and upgrade their environment in place."""
 
 import ast
+import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 import bpy
@@ -9,9 +11,11 @@ import bpy
 from ...core.runtime import ensure_mutation_allowed
 from ...util.animation import action_fcurves
 from ...util.ownership import (
+    DATA_UID,
     REGISTRY,
     owned_ids,
     prune_owned,
+    remove_unused_owned,
     require_no_external_users,
     require_owned,
     seal_owned,
@@ -66,7 +70,7 @@ def matches(owner, path, expression, variables, index=None):
     )
 
 
-def _no_animation(owner, paths=None):
+def _no_animation(owner, paths=None, *, prefixes=()):
     animation = owner.animation_data
     if animation is None:
         return
@@ -79,7 +83,7 @@ def _no_animation(owner, paths=None):
         strips.extend(getattr(strip, "strips", ()))
     for binding in bindings:
         for item in action_fcurves(binding.action, slot=getattr(binding, "action_slot", None)):
-            if paths is None or item.data_path in paths:
+            if paths is None or item.data_path in paths or item.data_path.startswith(prefixes):
                 raise ValueError("待修复的模式或可见性通道已有动画，未改写：" + item.data_path)
 
 
@@ -148,9 +152,19 @@ def world_contract(world, controller):
     for node in mixes:
         for name in ("Color1", "Color2"):
             links = tuple(node.inputs[name].links)
-            if len(links) != 1 or links[0].from_node.type != "TEX_IMAGE":
+            if len(links) != 1:
                 raise ValueError("World 日月贴图连接已修改，未覆盖用户绑定")
-            image = links[0].from_node.image
+            source = links[0].from_node
+            if (
+                source.type == "VECT_MATH"
+                and source.operation == "SCALE"
+                and source.name == "OXAL世界月亮·2D防串边遮罩"
+                and len(source.inputs[0].links) == 1
+            ):
+                source = source.inputs[0].links[0].from_node
+            if source.type != "TEX_IMAGE":
+                raise ValueError("World 日月贴图连接已修改，未覆盖用户绑定")
+            image = source.image
             if image is None or image.size[0] < 1 or image.size[1] < 1:
                 raise ValueError("World 日月贴图缺失或无法解码")
             images.add(image)
@@ -349,8 +363,13 @@ def _orbit_lights(root, roles):
     return sun, orbit, moons[0]
 
 
-def _asset_dependencies(world, fog, aurora):
-    items = {world, aurora, *aurora.all_objects, *fog}
+def _asset_dependencies(world, fog, aurora, styles=()):
+    items = {world, *fog, *styles}
+    if aurora is not None:
+        items.update((aurora, *aurora.all_objects))
+    for item in styles:
+        if isinstance(item, bpy.types.Collection):
+            items.update(item.all_objects)
     pending = list(items)
     while pending:
         item = pending.pop()
@@ -374,6 +393,607 @@ def _curve_targets(item):
                 yield from var.targets
 
 
+def _cloud_y_curves(root, controller):
+    from . import sky
+
+    records = []
+    for obj in root.all_objects:
+        if not obj.get("oxal_mc_studio_cloud_tile"):
+            continue
+        require_owned(root, (obj, obj.data))
+        layer, ix = obj["oxal_cloud_layer"], obj["oxal_mc_studio_cloud_ix"]
+        description = root[sky.CLOUD_TEMPLATES][layer]
+        bx, by = description["location"][:2]
+        cx = (ix - 3.5) * 800
+        delta = f"(x-({cx}))"
+        variables = [("x", obj, '["oxal_mc_studio_cloud_x"]'),
+                     ("angle", controller, sky_schema.native_path(controller, "云旋转角度"))]
+        for index, (base, suffix) in enumerate((
+            (f"{bx}+{delta}*cos(angle*pi/180)", "-y*sin(angle*pi/180)"),
+            (f"{by}+{delta}*sin(angle*pi/180)", "+y*cos(angle*pi/180)"),
+        )):
+            if not matches(obj, "location", base, variables, index):
+                raise ValueError("旧云位移动画或驱动已自定义，未改写：" + obj.name)
+            records.append((obj, index, _capture(obj, "location", index), base + suffix))
+    return records
+
+
+def _add_cloud_y(controller, records):
+    from . import sky
+
+    for obj, index, _saved, expression in records:
+        item = curve(obj, "location", index)
+        if item is None:
+            raise ValueError("旧云位置驱动已改变，无法添加 Y 位移")
+        driver = item.driver
+        var = driver.variables.new()
+        var.name = "y"
+        var.type = "SINGLE_PROP"
+        var.targets[0].id = controller
+        var.targets[0].data_path = sky_schema.param_path(controller, "cloud_offset_y")
+        driver.expression = sky._native_expression(expression)
+
+
+def _restore_cloud_y(records):
+    for obj, index, saved, _expression in records:
+        _restore(obj, "location", index, saved, preserve_curve=True)
+
+
+def _style_fields(staged):
+    from . import sky
+
+    return {name: dict(staged[name].items()) for name in (sky.STYLE_COLLECTIONS, sky.STYLE_MATERIALS)}
+
+
+def _v6_contract(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode()).hexdigest()
+
+
+def _cloud_role_name(obj):
+    base, dot, suffix = obj.name.rpartition(".")
+    return base if dot and suffix.isdecimal() else obj.name
+
+
+def _v7_effect_contract(collections, controller, sun, moon):
+    """Fingerprint the inputs and content of the unedited v7 effect collections."""
+    from .sky_contracts import _animation, _drivers, _tree, _value
+
+    name = _cloud_role_name
+
+    objects = sorted((obj for collection in collections for obj in collection.objects), key=name)
+    if len({name(obj) for obj in objects}) != len(objects) or any(c.children for c in collections):
+        raise ValueError("旧天空效果的对象角色不唯一或有附加合集")
+    ids = {controller: "controller", sun: "sun", moon: "moon"} | {
+        obj: name(obj) for obj in objects
+    }
+    records = []
+    for obj in objects:
+        if obj.parent or obj.constraints or obj.modifiers or obj.type not in {"MESH", "EMPTY"}:
+            raise ValueError("旧天空效果含自定义父级、约束、修改器或对象")
+        drivers = _drivers(obj, ids)
+        driven = {(entry[0], entry[1]) for entry in drivers}
+        transform = [
+            (field, [(i, _value(value)) for i, value in enumerate(getattr(obj, field)) if (field, i) not in driven])
+            for field in ("location", "rotation_euler", "rotation_quaternion", "scale",
+                          "delta_location", "delta_rotation_euler", "delta_scale")
+        ]
+        flags = [
+            (field, getattr(obj, field))
+            for field in ("hide_render", "hide_viewport", "visible_camera", "visible_shadow",
+                          "visible_diffuse", "visible_glossy", "visible_transmission", "visible_volume_scatter")
+            if (field, 0) not in driven
+        ]
+        geometry = None
+        materials = []
+        if obj.type == "MESH":
+            mesh = obj.data
+            _animation(mesh)
+            if mesh.shape_keys or mesh.animation_data:
+                raise ValueError("旧天空效果含网格动画，保留原工程")
+            geometry = (
+                [_value(vertex.co) for vertex in mesh.vertices],
+                [(tuple(face.vertices), face.material_index, face.use_smooth) for face in mesh.polygons],
+                [(layer.name, [_value(uv.uv) for uv in layer.data]) for layer in mesh.uv_layers],
+            )
+            for slot in obj.material_slots:
+                material = slot.material
+                if slot.link != "DATA" or material is None or not material.use_nodes:
+                    raise ValueError("旧天空效果材质有自定义绑定，保留原工程")
+                _animation(material)
+                if material.animation_data:
+                    raise ValueError("旧天空效果材质有动画，保留原工程")
+                tree = material.node_tree
+                members = set()
+                records_tree = _tree(tree, ids, members)
+                options = sorted(
+                    (node.name, node.mute, node.type,
+                     ids[target] if (target := getattr(node, "object", None)) is not None else None,
+                     getattr(node, "interpolation_type", None), getattr(node, "noise_dimensions", None))
+                    for item in members if isinstance(item, bpy.types.ShaderNodeTree)
+                    for node in item.nodes if node.type != "FRAME"
+                )
+                materials.append((material.surface_render_method, material.use_backface_culling,
+                                  material.use_backface_culling_shadow, material.use_transparent_shadow,
+                                  material.use_transparency_overlap, records_tree, options))
+        records.append((name(obj), obj.type, obj.rotation_mode, transform, flags, drivers, geometry, materials))
+    return _v6_contract(([(name(c), sorted(name(o) for o in c.objects)) for c in collections], records))
+
+
+def _upgrade_managed_v7_effects(scene, root, controller):
+    """Replace only an owned, verified A29 cloud and aurora revision."""
+    from . import sky, sky_inputs, sky_modes, sky_state
+
+    require_owned(root, (root, controller))
+    sky._scene_input_bindings(scene, controller)
+    roles = roles_for(root, controller)
+    sun, _, moon = _orbit_lights(root, roles)
+    fields = sky_schema.BLOCKY_LAYER_PARAMETERS
+    _no_animation(controller, {sky_schema.param_path(controller, key) for key in fields})
+    if any(sky_schema.param_native(controller, key) in controller
+           or curve(controller, sky_schema.param_path(controller, key)) is not None for key in fields):
+        raise ValueError("旧天空有同名自定义图层参数，保留原工程")
+    clouds = dict(root[sky.STYLE_COLLECTIONS].items())
+    auroras = [c for c in root.children if c.name.split(".")[0] == AURORA_COLLECTION]
+    if set(clouds) != {"2", "3"} or len(auroras) != 1:
+        raise ValueError("旧天空效果合集不完整，保留原工程")
+    aurora = auroras[0]
+    old = (clouds["2"], clouds["3"], aurora)
+    members = _asset_dependencies(None, (), aurora, old) - {None}
+    require_owned(root, members)
+    require_no_external_users(scene, root, members)
+    provenance = json.loads(sky.SkyTool().asset_path.with_name("SOURCE.json").read_text(encoding="utf8"))
+    try:
+        signature = _v7_effect_contract(old, controller, sun, moon)
+    except (KeyError, TypeError, ValueError, SyntaxError) as error:
+        raise ValueError("旧天空效果含自定义内容，保留原工程") from error
+    if signature not in provenance["v7_effect_upgrade_contracts"]:
+        raise ValueError("旧天空效果与 A29 发布素材不一致，保留原工程")
+
+    settings = sky_modes.actual_structure(controller)
+    input_state = sky_state.capture_inputs(scene)
+    registry = dict(root[REGISTRY].items())
+    linked = tuple(c for c in old if c in root.children.values())
+    completed = []
+    with AppendTransaction(sky.SkyTool().asset_path) as transaction:
+        staged, worlds, _ = transaction.append_bundle(sky.COLLECTION_NAME, worlds=(sky.WORLD_NAME,))
+        source = sky.controller_for(staged)
+        staged[sky.WORLD_REFERENCE] = worlds[sky.WORLD_NAME]
+        src_sun, _, src_moon = _orbit_lights(staged, initial_roles(staged, source))
+        styles = dict(staged[sky.STYLE_COLLECTIONS].items())
+        replacement = next(c for c in staged.children if c.name.split(".")[0] == AURORA_COLLECTION)
+        keep = transaction.owned & _asset_dependencies(None, (), replacement, styles.values())
+        remap = {source: controller, src_sun: sun, src_moon: moon}
+        for item in keep:
+            for target in _curve_targets(item):
+                if target.id in remap:
+                    original = target.id
+                    target.id = remap[original]
+                    if original == source and not sky_schema.is_grouped_controller(controller):
+                        target.data_path = sky_schema.remap_controller_path(target.data_path, to_legacy=True)
+        try:
+            sky_state.initialize_slots(scene)
+            values = getattr(scene, sky_state.VALUES)
+            groups = ((None, values), *((i, slot.values) for i, slot in enumerate(getattr(scene, sky_state.SLOTS))))
+            for key in fields:
+                for index, group in groups:
+                    sky_inputs.configure(scene, key, getattr(group, key), index)
+                native = sky_schema.param_native(controller, key)
+                controller[native] = getattr(values, key)
+                completed.append((key, native))
+                controller.id_properties_ui(native).update_from(
+                    source.id_properties_ui(sky_schema.param_native(source, key))
+                )
+                sky._bind_input(scene, controller, key)
+            for collection in linked:
+                root.children.unlink(collection)
+            root[sky.STYLE_COLLECTIONS] = styles
+            root.children.link(replacement)
+            sky._link_style(root, settings)
+            for item in keep:
+                item[ASSET_ID], item[VERSION], item[INSTANCE] = sky.RESOURCE_ID, sky.RESOURCE_VERSION, root[INSTANCE]
+            sky._audit_drivers(keep)
+            seal_owned(root, keep)
+            controller.update_tag()
+            sky.resolve_view_layer(scene).update()
+            transaction.remove(transaction.owned - keep)
+            transaction.commit()
+        except Exception:
+            for collection in (*styles.values(), replacement):
+                if collection in root.children.values():
+                    root.children.unlink(collection)
+            root[sky.STYLE_COLLECTIONS] = clouds
+            for collection in linked:
+                if collection not in root.children.values():
+                    root.children.link(collection)
+            root[REGISTRY] = registry
+            for key, native in completed:
+                path = sky_schema.param_path(controller, key)
+                if curve(controller, path) is not None:
+                    controller.driver_remove(path)
+                del controller[native]
+            sky_state.restore_inputs(scene, input_state)
+            raise
+    return "已更新方块云、动漫云和极光，保留原天空控制器、预设槽及动画"
+
+
+def _replace_cloud_clip_nodes(material, group):
+    tree = material.node_tree
+    values = {node.label: node for node in tree.nodes if node.type == "VALUE"}
+    old_end = values["Active camera far clip"]
+    old_start = values["Active camera near clip"]
+    node = tree.nodes.new("ShaderNodeGroup")
+    node.node_tree = group
+    node.name = "OXAL Cloud View Clipping"
+    node.label = "Camera or free-view clipping"
+    node.location = old_end.location
+    node.width = 200
+    for source, key in ((old_end, "Clip End"), (old_start, "Clip Start")):
+        for link in tuple(source.outputs[0].links):
+            tree.links.new(node.outputs[key], link.to_socket)
+        source.outputs[0].driver_remove("default_value")
+        tree.nodes.remove(source)
+
+
+def _upgrade_cloud_view(scene, root, controller):
+    """Upgrade verified v7 cloud materials and the original blocky carrier."""
+    from . import sky, sky_inputs, sky_state
+
+    styles = root.get(sky.STYLE_COLLECTIONS)
+    if not hasattr(styles, "keys") or set(styles.keys()) != {"2", "3"}:
+        raise ValueError("旧版云层合集不完整，保留原工程")
+    clouds = (styles["2"], styles["3"])
+    if any(not isinstance(collection, bpy.types.Collection) for collection in clouds):
+        raise ValueError("旧版云层合集不完整，保留原工程")
+    previous = tuple(collection.get(sky.CLOUD_VIEW_REVISION) for collection in clouds)
+    if previous == (None, None):
+        original = "A30"
+        changed = clouds
+        contract = "v7_cloud_view_upgrade_contracts"
+    elif previous == (1, 1):
+        original = "A31"
+        changed = clouds[:1]
+        contract = "v7_blocky_cloud_upgrade_contracts"
+    elif previous == (2, 1):
+        original = "A32"
+        changed = clouds[:1]
+        contract = "v7_blocky_extent_upgrade_contracts"
+    else:
+        raise ValueError("未知云层修订，保留原工程")
+    members = _asset_dependencies(None, (), None, changed) - {None}
+    require_owned(root, (root, controller, *members))
+    require_no_external_users(scene, root, members)
+    if any(item.library or item.override_library for item in (root, controller, *members)):
+        raise ValueError("旧版云层含链接或外部覆盖，保留原工程")
+    sun, _, moon = _orbit_lights(root, roles_for(root, controller))
+    path = sky.SkyTool().asset_path
+    provenance = json.loads(path.with_name("SOURCE.json").read_text(encoding="utf8"))
+    try:
+        signature = _v7_effect_contract(changed, controller, sun, moon)
+    except (KeyError, TypeError, ValueError, SyntaxError) as error:
+        raise ValueError("旧版云层含自定义模型、材质或动画，保留原工程") from error
+    if signature not in provenance[contract]:
+        raise ValueError(f"旧版云层与 {original} 发布素材不一致，保留原工程")
+
+    block = next(obj for obj in clouds[0].objects if obj.type == "MESH")
+    original_scale = tuple(block.scale)
+    extent = "blocky_extent"
+    native = sky_schema.param_native(controller, extent)
+    path_extent = sky_schema.param_path(controller, extent)
+    _no_animation(controller, {path_extent})
+    if native in controller or curve(controller, path_extent) is not None:
+        raise ValueError("旧天空已有同名覆盖范围属性，保留原工程")
+    input_state = sky_state.capture_inputs(scene)
+    slots = [(block.data.materials, 0, block.active_material)]
+    if original == "A30":
+        slots.extend((obj.data.materials, index, material)
+                     for obj in clouds[1].objects if obj.type == "MESH"
+                     for index, material in enumerate(obj.data.materials))
+    follow_controls = []
+    for name in ("blocky_upper_coverage", "blocky_upper_softness"):
+        for index in (None, *range(10)):
+            key = sky_inputs.key(name, index)
+            if key in scene:
+                metadata = scene.id_properties_ui(key)
+                follow_controls.append((metadata, metadata.as_dict()["soft_min"]))
+    registry = dict(root[REGISTRY].items())
+    with AppendTransaction(path) as transaction:
+        stage, worlds, _ = transaction.append_bundle(sky.COLLECTION_NAME, worlds=(sky.WORLD_NAME,))
+        stage[sky.WORLD_REFERENCE] = worlds[sky.WORLD_NAME]
+        if sky.cloud_materials_need_upgrade(stage):
+            raise ValueError("内置天空缺少新版云层材质，保留原工程")
+        source = sky.controller_for(stage)
+        source_extent_ui = source.id_properties_ui(sky_schema.param_native(source, extent))
+        if source_extent_ui is None:
+            raise ValueError("内置天空缺少原生覆盖范围，保留原工程")
+        source_extent_metadata = source_extent_ui.as_dict()
+        src_sun, _, src_moon = _orbit_lights(stage, initial_roles(stage, source))
+        stage_cloud = stage[sky.STYLE_COLLECTIONS]["2"]
+        material = next(obj.active_material for obj in stage_cloud.objects if obj.type == "MESH")
+        clipping = material.node_tree.nodes["OXAL Cloud View Clipping"]
+        if original != "A30":
+            clipping.node_tree = block.active_material.node_tree.nodes["OXAL Cloud View Clipping"].node_tree
+        group = clipping.node_tree
+        objects = {_cloud_role_name(obj): obj for obj in clouds[0].objects}
+        remap = {source: controller, src_sun: sun, src_moon: moon}
+        remap.update({obj: objects[_cloud_role_name(obj)] for obj in stage_cloud.objects})
+        keep = _asset_dependencies(material, (), None) - {None, group}
+        if original == "A30":
+            keep.add(group)
+        if not keep <= transaction.owned:
+            raise ValueError("内置云层材质的依赖来源未知，保留原工程")
+        for item in keep:
+            for target in _curve_targets(item):
+                if target.id in remap:
+                    old_target = target.id
+                    target.id = remap[old_target]
+                    if old_target == source and not sky_schema.is_grouped_controller(controller):
+                        target.data_path = sky_schema.remap_controller_path(target.data_path, to_legacy=True)
+            for node in getattr(getattr(item, "node_tree", item), "nodes", ()):
+                if getattr(node, "object", None) in remap:
+                    node.object = remap[node.object]
+        transaction.remove(transaction.owned - keep)
+        replacements = {slots[0][2]: material}
+        scale_axes = []
+        try:
+            sky_state.initialize_slots(scene)
+            values = getattr(scene, sky_state.VALUES)
+            groups = ((None, values), *((i, slot.values) for i, slot in enumerate(getattr(scene, sky_state.SLOTS))))
+            for index, group_values in groups:
+                sky_inputs.configure(scene, extent, getattr(group_values, extent), index)
+            controller[native] = getattr(values, extent)
+            controller.id_properties_ui(native).update(**source_extent_metadata)
+            sky._bind_input(scene, controller, extent)
+            for axis in (0, 1):
+                scale_axes.append(axis)
+                sky._driver(block, "scale", sky.BLOCKY_EXTENT_SCALE, [("n", controller, path_extent)], axis)
+            for old_material in dict.fromkeys(material for _, _, material in slots[1:]):
+                replacement = old_material.copy()
+                transaction.track(replacement)
+                _replace_cloud_clip_nodes(replacement, group)
+                replacements[old_material] = replacement
+            for materials, index, old_material in slots:
+                materials[index] = replacements[old_material]
+            for item in transaction.owned:
+                item[ASSET_ID], item[VERSION], item[INSTANCE] = sky.RESOURCE_ID, sky.RESOURCE_VERSION, root[INSTANCE]
+            sky._audit_drivers(transaction.owned)
+            seal_owned(root, transaction.owned)
+            for key, revision in sky.CLOUD_VIEW_REVISIONS.items():
+                styles[key][sky.CLOUD_VIEW_REVISION] = revision
+            for metadata, _ in follow_controls:
+                metadata.update(soft_min=0.0)
+            sky.resolve_view_layer(scene).update()
+            transaction.commit()
+        except Exception:
+            for axis in scale_axes:
+                block.driver_remove("scale", axis)
+                block.scale[axis] = original_scale[axis]
+            if curve(controller, path_extent) is not None:
+                controller.driver_remove(path_extent)
+            if native in controller:
+                del controller[native]
+            sky_state.restore_inputs(scene, input_state)
+            for materials, index, old_material in slots:
+                materials[index] = old_material
+            for collection, marker in zip(clouds, previous, strict=True):
+                if marker is not None:
+                    collection[sky.CLOUD_VIEW_REVISION] = marker
+                elif sky.CLOUD_VIEW_REVISION in collection:
+                    del collection[sky.CLOUD_VIEW_REVISION]
+            for metadata, minimum in follow_controls:
+                metadata.update(soft_min=minimum)
+            root[REGISTRY] = registry
+            raise
+
+    try:
+        retired = [material for material in replacements if material.users == 1 and not material.use_fake_user]
+        for material in retired:
+            del root[REGISTRY][material[DATA_UID]]
+        remove_unused_owned(retired)
+    except (KeyError, ReferenceError, RuntimeError, TypeError):
+        sky.logger.exception("Unused previous cloud materials could not be retired")
+    if original == "A30":
+        return "已更新方块棉花糖云的覆盖范围和散射及动漫云裁剪，保留原天空控制器、预设槽及动画"
+    return "已更新方块棉花糖云的覆盖范围和散射，保留原天空控制器、预设槽及动画"
+
+
+def _upgrade_managed_v6(scene, root, controller):
+    """Keep the existing World, user animation and clouds. Replace only verified v6 effects."""
+    from . import sky, sky_state
+    from .sky_contracts import _drivers, _tree, fingerprint
+
+    roles = roles_for(root, controller)
+    world = roles["world"]
+    tree = world.node_tree
+    world_contract(world, controller)
+    require_owned(root, (world,))
+    if bpy.data.user_map(subset=(world,)).get(world, set()) - {scene, *sky._dependency_domain(root)}:
+        raise ValueError("旧天空 World 被其它场景或数据使用，未覆盖共享节点")
+    stars = tree.nodes.get("OXAL_Stars")
+    moon = tree.nodes.get("OXAL_StarMoonOcclusion")
+    if stars is None or stars.type != "GROUP" or stars.node_tree is None or moon is None or moon.type != "MIX_SHADER":
+        raise ValueError("旧天空星空或月面遮罩不符合 v6 结构，保留现有 World")
+    names = ("OXAL_MoonOccLuma", "OXAL_MoonOccTight")
+    mask_links = tuple(moon.inputs[0].links)
+    if len(mask_links) != 1:
+        raise ValueError("v6 月面遮罩已断开或重接，未覆盖用户 World")
+    old_mask = mask_links[0]
+    moon_image = tree.nodes.get("OXAL世界月亮·画面遮罩")
+    contracts = json.loads(Path(sky.SkyTool().asset_path).with_name("SOURCE.json").read_text(encoding="utf8"))["v6_upgrade_contracts"]
+    if (any(name in tree.nodes for name in names) or moon_image is None
+            or old_mask.from_node.name != "OXAL世界月亮·Alpha贴图遮罩"
+            or _v6_contract(_tree(stars.node_tree, {}, set())) != contracts["star_group"]):
+        raise ValueError("v6 星点节点或月面遮罩已修改，未覆盖用户 World")
+    old_mask_socket = old_mask.from_socket
+    old_star_tree = stars.node_tree
+    star_inputs = [(socket.name, socket.identifier,
+                    tuple(socket.default_value) if hasattr(socket.default_value, "__len__") else socket.default_value,
+                    tuple(link.from_socket for link in socket.links)) for socket in stars.inputs]
+    star_outputs = [(socket.name, tuple(link.to_socket for link in socket.links)) for socket in stars.outputs]
+    auroras = tuple(c for c in root.children if c.name.split(".")[0] == AURORA_COLLECTION)
+    if len(auroras) != 1 or len(auroras[0].all_objects) != 1:
+        raise ValueError("旧极光存在多个光幕或合集，保留原项目")
+    old_aurora = auroras[0]
+    old_obj = old_aurora.all_objects[0]
+    require_owned(root, (old_aurora, old_obj))
+    require_no_external_users(scene, root, (old_aurora, old_obj))
+    signature = _v6_contract((fingerprint(old_obj, controller, root=root), _drivers(old_obj, {controller: "CONTROLLER"})))
+    replace_aurora = signature in contracts["aurora_old"]
+    if not replace_aurora and signature not in contracts["aurora_optimized"]:
+        raise ValueError("旧极光网格、材质、驱动或动画已自定义，保持原场景")
+
+    new_asset_fields = set(sky_schema.V7_PARAMETERS) | sky_schema.BLOCKY_LAYER_PARAMETERS.keys()
+    additional = new_asset_fields | {"aurora_seed", "aurora_voxel_density"}
+    new_fields = {
+        key: sky_schema.param_native(controller, key) for key in additional
+        if key in new_asset_fields or sky_schema.param_native(controller, key) not in controller
+    }
+    if (any(native in controller or curve(controller, sky_schema.param_path(controller, key)) is not None
+            for key, native in new_fields.items())
+            or any(name in root for name in (sky.STYLE_COLLECTIONS, sky.STYLE_MATERIALS))):
+        raise ValueError("旧天空已有同名云样式或星空输入，未覆盖用户数据")
+    _no_animation(controller, {sky_schema.param_path(controller, key) for key in new_fields})
+    cloud_y = _cloud_y_curves(root, controller)
+    input_state = sky_state.capture_inputs(scene)
+    registry = dict(root[REGISTRY].items())
+    prior_structure = root["oxal_mc_studio_cloud_structure"]
+    versions = [(item, item[VERSION]) for item in (root, *owned_ids(root)) if VERSION in item]
+    created_nodes = []
+    installed_drivers = []
+
+    def publish_stars(group):
+        stars.node_tree = group
+        for name, identifier, default, links in star_inputs:
+            socket = stars.inputs[name]
+            if socket.identifier != identifier:
+                raise ValueError("星点接口标识改变，未迁移世界")
+            socket.default_value = default
+            for source_socket in links:
+                tree.links.new(source_socket, socket)
+        for name, links in star_outputs:
+            for target_socket in links:
+                tree.links.new(stars.outputs[name], target_socket)
+
+    with AppendTransaction(sky.SkyTool().asset_path) as transaction:
+        staged, worlds, _ = transaction.append_bundle(sky.COLLECTION_NAME, worlds=(sky.WORLD_NAME,))
+        source = sky.controller_for(staged)
+        source_world = worlds[sky.WORLD_NAME]
+        staged[sky.WORLD_REFERENCE] = source_world
+        source_stars = source_world.node_tree.nodes["OXAL_Stars"]
+        replacement = next(c for c in staged.children if c.name.split(".")[0] == AURORA_COLLECTION)
+        style_fields = _style_fields(staged)
+        dependencies = [entry for group in style_fields.values() for entry in group.values()]
+        source_sun, _, source_moon = _orbit_lights(staged, initial_roles(staged, source))
+        sun, _, moon_light = _orbit_lights(root, roles)
+        effect_scope = set(dependencies)
+        for entry in dependencies:
+            if isinstance(entry,bpy.types.Collection):
+                effect_scope.update(entry.all_objects)
+        pending = list(effect_scope | {source_stars.node_tree})
+        if replace_aurora:
+            pending.extend((replacement, *replacement.all_objects))
+        keep = set()
+        while pending:
+            item = pending.pop()
+            if item not in transaction.owned or item in keep:
+                continue
+            keep.add(item)
+            if isinstance(item,bpy.types.Collection):
+                pending.extend(item.all_objects)
+            item_tree = getattr(item, "node_tree", None)
+            material_data = getattr(item, "data", None)
+            pending.extend((material_data, *getattr(item, "materials", ())))
+            for node in getattr(item_tree or item, "nodes", ()):
+                pending.extend((getattr(node, "node_tree", None), getattr(node, "image", None)))
+        for item in keep:
+            for target in _curve_targets(item):
+                if target.id == source:
+                    target.id = controller
+                    if not sky_schema.is_grouped_controller(controller):
+                        target.data_path = sky_schema.remap_controller_path(target.data_path, to_legacy=True)
+                elif target.id == source_sun:
+                    target.id = sun
+                elif target.id == source_moon:
+                    target.id = moon_light
+        try:
+            sky_state.materialize_inputs(scene)
+            values = getattr(scene, sky_state.VALUES)
+            for key, native in new_fields.items():
+                controller[native] = 0 if key == "cloud_type" else getattr(values, key)
+                controller.id_properties_ui(native).update_from(source.id_properties_ui(sky_schema.param_native(source,key)))
+                if key != "cloud_type":
+                    sky._bind_input(scene, controller, key)
+            _add_cloud_y(controller, cloud_y)
+            publish_stars(source_stars.node_tree)
+            for name in names:
+                source_node = source_world.node_tree.nodes[name]
+                node = tree.nodes.new(source_node.bl_idname)
+                created_nodes.append(node)
+                node.name = node.label = name
+                node.location = source_node.location
+                if node.type == "MAP_RANGE":
+                    node.interpolation_type = source_node.interpolation_type
+                    for field in ("From Min", "From Max", "To Min", "To Max"):
+                        node.inputs[field].default_value = source_node.inputs[field].default_value
+            bw, mask = created_nodes
+            tree.links.new(moon_image.outputs[0], bw.inputs[0])
+            tree.links.new(bw.outputs[0], mask.inputs[0])
+            tree.links.new(mask.outputs[0], moon.inputs[0])
+            for name, expression, args in (
+                ("方形星星", "square", [("square", "stars_square")]),
+                ("星河强度", "strength if enabled else 0", [("strength", "milky_way_strength"), ("enabled", "milky_way_enabled")]),
+                ("星河密度", "density", [("density", "milky_way_density")]),
+            ):
+                path = stars.inputs[name].path_from_id("default_value")
+                if curve(tree, path) is not None:
+                    raise ValueError("新星空插槽已有用户驱动，保留原天空")
+                sky._driver(tree, path, expression, [(variable, controller, sky_schema.param_path(controller, key)) for variable, key in args])
+                installed_drivers.append(path)
+            for key, entries in style_fields.items():
+                root[key] = entries
+            if replace_aurora:
+                root.children.link(replacement)
+                root.children.unlink(old_aurora)
+            root["oxal_mc_studio_cloud_structure"] = json.dumps({**json.loads(prior_structure), "cloud_type": 0})
+            for item in keep:
+                item[ASSET_ID], item[VERSION], item[INSTANCE] = sky.RESOURCE_ID, sky.RESOURCE_VERSION, root[INSTANCE]
+            for item, _ in versions:
+                item[VERSION] = sky.RESOURCE_VERSION
+            sky._audit_drivers(keep)
+            seal_owned(root, keep)
+            controller.update_tag()
+            sky.resolve_view_layer(scene).update()
+            transaction.remove(transaction.owned - keep)
+            transaction.commit()
+        except Exception:
+            if replacement in root.children.values():
+                root.children.unlink(replacement)
+            if old_aurora not in root.children.values():
+                root.children.link(old_aurora)
+            for key in style_fields:
+                if key in root:
+                    del root[key]
+            for path in installed_drivers:
+                tree.driver_remove(path)
+            for node in reversed(created_nodes):
+                tree.nodes.remove(node)
+            publish_stars(old_star_tree)
+            tree.links.new(old_mask_socket, moon.inputs[0])
+            _restore_cloud_y(cloud_y)
+            for key, native in new_fields.items():
+                path = sky_schema.param_path(controller, key)
+                if curve(controller, path) is not None:
+                    controller.driver_remove(path)
+                if native in controller:
+                    del controller[native]
+            root["oxal_mc_studio_cloud_structure"] = prior_structure
+            root[REGISTRY] = registry
+            for item, version in versions:
+                item[VERSION] = version
+            sky_state.restore_inputs(scene, input_state)
+            raise
+    return "已升级至天空 v7，保留原天空、云设置和动画"
+
+
 def _install_v6(scene, root, controller, roles):
     """Publish the new World/fog/aurora while retaining the owned objects and cloud pool."""
     from . import sky, sky_color, sky_state
@@ -394,8 +1014,10 @@ def _install_v6(scene, root, controller, roles):
         if (not controller.get(sky_color.MARKER) if key in sky_schema.SKY_COLORS
             else not sky_color.celestial_input_enabled(controller, key))
     }
-    has_driven = (*sky_schema.V6_PARAMETERS, *new_colors)
-    keys = [sky_schema.PARAMETERS[key][2] for key in has_driven]
+    has_driven = (
+        *sky_schema.V6_PARAMETERS, *sky_schema.V7_PARAMETERS, *sky_schema.BLOCKY_LAYER_PARAMETERS, *new_colors
+    )
+    keys = [sky_schema.param_native(controller, key) for key in has_driven]
     keys.extend(ELEVATION_INPUTS)
     if any(key in controller for key in (*keys, sky.V6_SOURCE)):
         raise ValueError("旧控制器已有同名新版输入，未覆盖用户属性")
@@ -405,6 +1027,7 @@ def _install_v6(scene, root, controller, roles):
     old_slots = [(slot, slot.link, slot.material) for _obj, slot in fog.values()]
     mesh_users = bpy.data.user_map(subset=tuple(obj.data for obj, _slot in fog.values()))
     snapshots = []
+    cloud_y = _cloud_y_curves(root, controller)
 
     with AppendTransaction(sky.SkyTool().asset_path) as transaction:
         staged, worlds, _ = transaction.append_bundle(sky.COLLECTION_NAME, worlds=(sky.WORLD_NAME,))
@@ -416,7 +1039,7 @@ def _install_v6(scene, root, controller, roles):
         src_sun, src_orbit, src_moon = _orbit_lights(staged, initial_roles(staged, source))
         src_fog = _fog_slots(staged)
         aurora = next(c for c in staged.children if c.name.split(".")[0] == AURORA_COLLECTION)
-        if len(aurora.all_objects) != 9:
+        if len(aurora.all_objects) not in (1, 9):
             raise ValueError("内置天空缺少完整极光光幕")
 
         sky_color.install(scene, world, source)
@@ -429,8 +1052,10 @@ def _install_v6(scene, root, controller, roles):
                 raise ValueError("旧天空缺少原生 World 贴图槽")
             node.image = previous.image
 
+        style_fields = _style_fields(staged)
+        styles = [entry for group in style_fields.values() for entry in group.values()]
         keep = transaction.owned & _asset_dependencies(
-            world, (slot.material for _obj, slot in src_fog.values()), aurora
+            world, (slot.material for _obj, slot in src_fog.values()), aurora, styles
         )
         for item in keep:
             for target in _curve_targets(item):
@@ -438,6 +1063,10 @@ def _install_v6(scene, root, controller, roles):
                     target.id = controller
                     if not sky_schema.is_grouped_controller(controller):
                         target.data_path = sky_schema.remap_controller_path(target.data_path, to_legacy=True)
+                elif target.id == src_sun:
+                    target.id = sun
+                elif target.id == src_moon:
+                    target.id = moon
         replacements: list[tuple[Any, Any, str, int | None]] = [
             (sun, src_sun, "rotation_euler", 1),
             (orbit, src_orbit, "rotation_euler", 1),
@@ -454,12 +1083,14 @@ def _install_v6(scene, root, controller, roles):
         try:
             values = getattr(scene, sky_state.VALUES)
             for key in has_driven:
-                native = sky_schema.PARAMETERS[key][2]
+                native = sky_schema.param_native(controller, key)
                 value = getattr(values, key)
                 controller[native] = tuple(value) if key in sky_schema.COLOR_KEYS else value
                 controller.id_properties_ui(native).update_from(source.id_properties_ui(sky_schema.param_native(source, key)))
-                for index in range(3) if key in sky_schema.COLOR_KEYS else (None,):
-                    sky._bind_input(scene, controller, key, index)
+                if key not in sky_schema.CLOUD_STRUCTURE_KEYS:
+                    for index in range(3) if key in sky_schema.COLOR_KEYS else (None,):
+                        sky._bind_input(scene, controller, key, index)
+            _add_cloud_y(controller, cloud_y)
             for key in ELEVATION_INPUTS:
                 src_key = sky_schema.native_name(source, key)
                 controller[key] = source[src_key]
@@ -489,6 +1120,8 @@ def _install_v6(scene, root, controller, roles):
             for item in keep:
                 item[ASSET_ID], item[VERSION], item[INSTANCE] = sky.RESOURCE_ID, sky.RESOURCE_VERSION, root[INSTANCE]
             root.children.link(aurora)
+            for key, entries in style_fields.items():
+                root[key] = entries
             root[sky.WORLD_REFERENCE] = world
             root[ROLES] = {**roles, "world": world}
             if old_scene_world == old_world:
@@ -499,6 +1132,9 @@ def _install_v6(scene, root, controller, roles):
             transaction.remove(transaction.owned - keep)
             transaction.commit()
         except Exception:
+            for key in style_fields:
+                if key in root:
+                    del root[key]
             if aurora in root.children.values():
                 root.children.unlink(aurora)
             scene.world = old_scene_world
@@ -509,8 +1145,9 @@ def _install_v6(scene, root, controller, roles):
                 slot.link, slot.material = link, material
             for owner, path, index, saved in reversed(snapshots):
                 _restore(owner, path, index, saved, preserve_curve=True)
+            _restore_cloud_y(cloud_y)
             for key in has_driven:
-                native = sky_schema.PARAMETERS[key][2]
+                native = sky_schema.param_native(controller, key)
                 path = f"[{json.dumps(native, ensure_ascii=False)}]"
                 for index in range(3) if key in sky_schema.COLOR_KEYS else (None,):
                     item = curve(controller, path, index)
@@ -532,6 +1169,8 @@ def apply(scene, root, controller, settings):
     from . import sky, sky_celestial, sky_color, sky_inputs, sky_linking, sky_state
 
     ensure_mutation_allowed()
+    if root.get(VERSION) == "6":
+        return _upgrade_managed_v6(scene, root, controller)
     roles = preflight(scene, root, controller)
     inputs,_ = sky._scene_input_bindings(scene,controller)
     if root[VERSION] == "2":
@@ -706,6 +1345,83 @@ def _transfer_legacy_values(old_owner, old_controller, values):
     return transferred
 
 
+def _upgrade_world_shader(scene, root, controller, world):
+    from . import sky
+    from .sky_contracts import world_shader_plan
+
+    try:
+        gates, stars, (base, output, add_output), milky_driver, light_color, rotations = world_shader_plan(
+            scene, root, controller, world
+        )
+    except (AttributeError, IndexError, KeyError, TypeError) as error:
+        raise ValueError("天空着色器的原插槽或实例登记已改变，保留原 World") from error
+    tree = world.node_tree
+    group = stars.node_tree
+    new_nodes, drivers, links = [], [], []
+    added_socket = None
+    active = tree.nodes.active
+
+    def node_for(kind, label, destination, offset=0):
+        node = tree.nodes.new(kind)
+        new_nodes.append(node)
+        name = "BlockLoom · " + label + "可见分支"
+        node.name = node.label = name
+        node.width = 165
+        node.parent = destination.node.parent
+        node.location = (destination.node.location.x - 175, destination.node.location.y - 200 - offset)
+        node.select = False
+        return node
+
+    def replace(source, destination):
+        links.append((destination.links[0].from_socket, destination))
+        tree.links.new(source, destination)
+
+    def drive(socket, binding):
+        expression, variables, initial = binding
+        socket.default_value = initial
+        drivers.append(socket.path_from_id("default_value"))
+        sky._driver(socket, "default_value", f"1.0 if ({expression}) != 0.0 else 0.0", variables)
+
+    try:
+        for index, (label, destination, visible, hidden, binding) in enumerate(gates):
+            gate = node_for("ShaderNodeMixShader", label, destination, index * 115)
+            drive(gate.inputs[0], binding)
+            if hidden is not None:
+                tree.links.new(hidden, gate.inputs[1])
+            tree.links.new(visible, gate.inputs[2])
+            replace(gate.outputs[0], destination)
+        if add_output:
+            added_socket = group.interface.new_socket(name="基础星光", in_out="OUTPUT", socket_type="NodeSocketColor")
+            group.links.new(base, output.inputs["基础星光"])
+        gate = node_for("ShaderNodeMix", "星河", light_color)
+        gate.data_type = "VECTOR"
+        gate.factor_mode = "UNIFORM"
+        sockets = {socket.identifier: socket for socket in gate.inputs}
+        drive(sockets["Factor_Float"], milky_driver)
+        tree.links.new(stars.outputs["基础星光"], sockets["A_Vector"])
+        tree.links.new(stars.outputs["星光"], sockets["B_Vector"])
+        replace(next(socket for socket in gate.outputs if socket.identifier == "Result_Vector"), light_color)
+        replace(rotations["太阳"][0], rotations["月亮"][1])
+        tree.nodes.active = active
+        world[sky.WORLD_SHADER_REVISION] = sky.CURRENT_WORLD_SHADER
+        sky.resolve_view_layer(scene).update()
+    except Exception:
+        if sky.WORLD_SHADER_REVISION in world:
+            del world[sky.WORLD_SHADER_REVISION]
+        for source, destination in reversed(links):
+            tree.links.new(source, destination)
+        for path in drivers:
+            if curve(tree, path) is not None:
+                tree.driver_remove(path)
+        for node in reversed(new_nodes):
+            tree.nodes.remove(node)
+        if added_socket is not None:
+            group.interface.remove(added_socket)
+        tree.nodes.active = active
+        raise
+    return "已更新天空 World 的星空、星河和日月着色，保留原 World、配色与动画"
+
+
 def upgrade_to_latest(scene):
     """One-click upgrade any older managed or legacy sky to the current resource."""
     from . import sky, sky_color, sky_legacy, sky_modes, sky_state
@@ -715,7 +1431,11 @@ def upgrade_to_latest(scene):
     if legacy is not None:
         old_root, old_controller, old_owner = legacy
         if old_controller.get(sky.V6_SOURCE):
-            return f"当前原工程天空已是 v{sky.RESOURCE_VERSION}"
+            if sky_schema.param_native(old_controller, "cloud_type") in old_controller:
+                if not scene.world or scene.world.get(sky.WORLD_SHADER_REVISION) != sky.CURRENT_WORLD_SHADER:
+                    return "当前为未托管的原工程天空，保留原 World 着色器"
+                return f"当前原工程天空已是 v{sky.RESOURCE_VERSION}"
+            raise ValueError("此 v6 原工程没有可验证的插件归属，保留原天空、极光和动画")
         old_flags = (old_root.hide_viewport, old_root.hide_render)
         old_world = scene.world
         saved_inputs = sky_state.capture_inputs(scene)
@@ -744,9 +1464,23 @@ def upgrade_to_latest(scene):
     controller = sky.controller_for(root)
     world = root.get(sky.WORLD_REFERENCE)
     notes = []
-    if root.get(VERSION) != sky.RESOURCE_VERSION:
+    completed = None
+    if root.get(VERSION) == "6":
+        completed = _upgrade_managed_v6(scene, root, controller)
+    elif root.get(VERSION) != sky.RESOURCE_VERSION:
         settings = sky_modes.normalize_modes(sky_modes.actual_structure(controller))
-        return apply(scene, root, controller, settings)
+        completed = apply(scene, root, controller, settings)
+    elif sky_schema.param_native(controller, "blocky_lower_opacity") not in controller:
+        completed = _upgrade_managed_v7_effects(scene, root, controller)
+    elif sky.cloud_materials_need_upgrade(root):
+        completed = _upgrade_cloud_view(scene, root, controller)
+    elif sky.world_shader_needs_upgrade(root):
+        completed = _upgrade_world_shader(scene, root, controller, world)
+    if completed is not None:
+        if (sky.cloud_view_needs_upgrade(root) or not controller.get(sky_color.MARKER)
+                or not controller.get(sky_color.CELESTIAL_MARKER)):
+            completed += "。此天空还有可用更新，可再次点击升级"
+        return completed
     if not controller.get(sky_color.MARKER):
         sky_color.enable(scene, root, controller, world)
         notes.append("已启用天空色盘")

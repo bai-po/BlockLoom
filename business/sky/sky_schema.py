@@ -8,8 +8,8 @@ SKY_COLORS = {"day_color", "night_color"}
 LIGHT_COLOR_SOURCES = {"sun_light_color": "sun_color", "moon_light_color": "moon_color"}
 CELESTIAL_COLORS = set(LIGHT_COLOR_SOURCES) | set(LIGHT_COLOR_SOURCES.values())
 AURORA_COLORS = {"aurora_color_bottom", "aurora_color_top"}
-AURORA_COLOR_BOTTOM = (0.04, 0.86, 0.62)
-AURORA_COLOR_TOP = (0.46, 0.16, 0.86)
+AURORA_COLOR_BOTTOM = (0.06, 0.92, 0.72)
+AURORA_COLOR_TOP = (0.48, 0.16, 0.88)
 COLOR_KEYS = SKY_COLORS | CELESTIAL_COLORS | AURORA_COLORS
 NEUTRAL_COLOR = (1.0, 1.0, 1.0)
 
@@ -24,9 +24,11 @@ V6_PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "overcast": ("阴天系数", 0.0, "阴天系数"),
     "rain": ("雨天系数", 0.0, "雨天系数"),
     "aurora_enabled": ("极光开关", True, "极光开关"),
-    "aurora_strength": ("极光强度", 1.15, "极光强度"),
+    "aurora_strength": ("极光强度", 1.0, "极光强度"),
     "aurora_brightness": ("极光亮度", 1.0, "极光亮度"),
-    "aurora_blocky": ("极光方块感", 0.85, "极光方块感"),
+    "aurora_blocky": ("极光方块感", 0.72, "极光方块感"),
+    "aurora_voxel_density": ("极光方块面数", 1.0, "极光方块面数"),
+    "aurora_seed": ("极光随机种子", 0, "极光随机种子"),
     "aurora_fade": ("极光渐显开始", 19.0, "极光渐显开始"),
     "aurora_transition": ("极光过渡时长", 1.5, "极光过渡时长"),
     "aurora_speed": ("极光时间速度", 0.55, "极光时间速度"),
@@ -35,7 +37,38 @@ V6_PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "aurora_color_top": ("极光顶色", AURORA_COLOR_TOP, "极光顶色"),
 }
 
+V7_PARAMETERS: dict[str, tuple[str, Any, str]] = {
+    "stars_square": ("方形星星", False, "方形星星"),
+    "milky_way_enabled": ("星河开关", True, "星河开关"),
+    "milky_way_strength": ("星河强度", 1.0, "星河强度"),
+    "milky_way_density": ("星河密度", 0.55, "星河密度"),
+    "cloud_type": ("云类型", 0, "云类型"),
+    "cloud_offset_y": ("手动云位移 Y", 0.0, "云手动Y位移"),
+    "blocky_style": ("方块风格", 1.0, "方块棉花糖风格"),
+    "blocky_coverage": ("覆盖率", 0.50, "棉花糖云覆盖率"),
+    "blocky_thickness": ("厚度", 26.0, "棉花糖云厚度"),
+    "blocky_softness": ("柔度", 0.35, "棉花糖云柔度"),
+    "blocky_upper_opacity": ("二云层不透明度", 0.84, "二云层不透明度"),
+    "anime_scale": ("尺度", 0.52, "自然积云云团尺度"),
+    "anime_distance": ("可见距离", 3850.0, "自然积云可见距离"),
+    "anime_coverage": ("覆盖率", 0.50, "自然积云覆盖率"),
+    "anime_thickness": ("厚度", 90.0, "自然积云厚度"),
+    "anime_softness": ("柔度", 0.46, "自然积云柔度"),
+}
+
+BLOCKY_LAYER_PARAMETERS: dict[str, tuple[str, Any, str]] = {
+    "blocky_lower_opacity": ("不透明度", 1.0, "一云层不透明度"),
+    "blocky_upper_style": ("方块风格", 1.0, "二云层方块风格"),
+    "blocky_upper_coverage": ("覆盖率", -1.0, "二云层覆盖率"),
+    "blocky_upper_thickness": ("厚度", 18.0, "二云层厚度"),
+    "blocky_upper_softness": ("柔度", -1.0, "二云层柔度"),
+    "blocky_lower_scale": ("云团大小", 1.0, "一云层云团大小"),
+    "blocky_upper_scale": ("云团大小", 1.0, "二云层云团大小"),
+    "blocky_extent": ("覆盖范围（N×N）", 4, "方块云覆盖范围"),
+}
+
 V6_DESCRIPTIONS = {
+    "blocky_extent": "两层方块云的实体范围，每边 N × 800 米。独立于云团大小和相机裁剪。",
     "orbit_tilt": "太阳与月亮的轨道侧倾角（度），同步天空贴图、光晕和灯光",
     "oklch_strength": "混合原版 RGB 渐变与 OKLCH 晨昏色相过渡",
     "halo_enabled": "显示太阳与月亮的大气光晕，开启任一种体积雾时光晕自动减弱",
@@ -47,6 +80,8 @@ V6_DESCRIPTIONS = {
     "aurora_strength": "极光光幕的发光强度",
     "aurora_brightness": "极光光幕的亮度倍率",
     "aurora_blocky": "由连续光幕过渡到带柔边的方块光柱",
+    "aurora_voxel_density": "极光方块光柱的细密程度，数值越大方块面数越多、光柱越细密",
+    "aurora_seed": "极光随机种子，切换不同极光形态与朝向",
     "aurora_fade": "极光傍晚开始渐显的时刻（小时），凌晨对称渐隐",
     "aurora_transition": "极光渐显与渐隐的持续时间（小时）",
     "aurora_speed": "极光纹理在 24 小时无缝循环中的变化幅度",
@@ -141,11 +176,13 @@ PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "cloud_speed_mode": ("速度模式", "SAME", "云移动速度模式"),
     "cloud_offset": ("手动云位移", 0.0, "云手动X位移"),
     **V6_PARAMETERS,
+    **V7_PARAMETERS,
+    **BLOCKY_LAYER_PARAMETERS,
 }
 
 # Global geometry/mode settings never participate in automatic slot animation.
 CLOUD_STRUCTURE_KEYS = (
-    "cloud_enabled", "cloud_light", "cloud_advanced", "cloud_shadow",
+    "cloud_type", "cloud_enabled", "cloud_light", "cloud_advanced", "cloud_shadow",
     "cloud_shadow_auto", "cloud_light_shadow", "cloud_distance", "cloud_shadow_distance",
 )
 
@@ -168,10 +205,34 @@ RANGES = {
     'aurora_strength': (0.0, 4.0),
     'aurora_brightness': (0.0, 10.0),
     'aurora_blocky': (0.0, 1.0),
+    'aurora_voxel_density': (0.25, 6.0),
+    'aurora_seed': (0, 999),
     'aurora_fade': (12.0, 23.99),
     'aurora_transition': (0.05, 6.0),
     'aurora_speed': (0.0, 4.0),
     'stars_direction': (-180.0, 180.0),
+    'milky_way_strength': (0.0, 3.0),
+    'milky_way_density': (0.0, 2.0),
+    'cloud_type': (0, 3),
+    'cloud_offset_y': (-1000000.0, 1000000.0),
+    'blocky_style': (0.0, 1.0),
+    'blocky_coverage': (0.0, 1.0),
+    'blocky_thickness': (16.0, 28.0),
+    'blocky_softness': (0.0, 1.0),
+    'blocky_upper_opacity': (0.0, 1.0),
+    'anime_scale': (0.25, 2.0),
+    'anime_distance': (1000.0, 4500.0),
+    'anime_coverage': (0.0, 1.0),
+    'anime_thickness': (40.0, 200.0),
+    'anime_softness': (0.0, 1.0),
+    'blocky_lower_opacity': (0.0, 1.0),
+    'blocky_upper_style': (0.0, 1.0),
+    'blocky_upper_coverage': (-1.0, 1.0),
+    'blocky_upper_thickness': (4.0, 90.0),
+    'blocky_upper_softness': (-1.0, 1.0),
+    'blocky_lower_scale': (0.35, 3.0),
+    'blocky_extent': (2, 8),
+    'blocky_upper_scale': (0.35, 3.0),
     'sun_energy': (0.0, 10.0),
     'ambient_energy': (0.0, 3.0),
     'sun_size': (0.25, 4.0),
@@ -230,11 +291,15 @@ RANGES = {
 }
 
 SOFT_RANGES = {
+    'blocky_upper_coverage': (0.0, 1.0),
+    'blocky_upper_softness': (0.0, 1.0),
     'orbit_tilt': (-45.0, 45.0),
     'sun_halo_strength': (0.0, 2.0),
     'moon_halo_strength': (0.0, 2.0),
     'aurora_strength': (0.0, 2.0),
     'aurora_brightness': (0.0, 3.0),
+    'aurora_voxel_density': (0.5, 3.0),
+    'aurora_seed': (0, 999),
     'aurora_fade': (17.0, 22.0),
     'aurora_transition': (0.25, 3.0),
     'aurora_speed': (0.0, 2.0),
@@ -290,6 +355,7 @@ def validated(values: dict[str, Any]) -> dict[str, Any]:
     """Validate a complete portable snapshot before changing any property."""
     import math
 
+    values = {**{key: field[1] for key, field in BLOCKY_LAYER_PARAMETERS.items()}, **values}
     if set(values) != set(PARAMETERS):
         raise ValueError("天空参数字段与当前格式不一致")
     result = {}
@@ -401,6 +467,8 @@ V6_NATIVE_NAMES: dict[str, str] = {
     "极光底色": "06·07_极光底色",
     "极光顶色": "06·08_极光顶色",
     "极光亮度": "06·09_极光亮度",
+    "极光方块面数": "06·10_极光方块面数",
+    "极光随机种子": "06·11_极光随机种子",
     # 07 · 大气与天气
     "电影感色相过渡": "07·01_电影感色相过渡",
     "大气光晕开关": "07·02_大气光晕开关",
@@ -453,6 +521,30 @@ V6_NATIVE_NAMES: dict[str, str] = {
     "云移动速度模式": "10·20_云移动速度模式",
     "云手动X位移": "10·21_云手动X位移",
     "云反转": "10·22_云反转",
+    "方形星星": "05·09_方形星星",
+    "星河开关": "05·10_星河开关",
+    "星河强度": "05·11_星河强度",
+    "星河密度": "05·12_星河密度",
+    "云手动Y位移": "10·23_云手动Y位移",
+    "云类型": "10·24_云类型",
+    "方块棉花糖风格": "11·01_方块棉花糖风格",
+    "棉花糖云覆盖率": "11·02_棉花糖云覆盖率",
+    "棉花糖云厚度": "11·03_棉花糖云厚度",
+    "棉花糖云柔度": "11·04_棉花糖云柔度",
+    "二云层不透明度": "11·05_二云层不透明度",
+    "自然积云云团尺度": "11·08_自然积云云团尺度",
+    "自然积云可见距离": "11·09_自然积云可见距离",
+    "自然积云覆盖率": "11·10_自然积云覆盖率",
+    "自然积云厚度": "11·11_自然积云厚度",
+    "自然积云柔度": "11·12_自然积云柔度",
+    "一云层不透明度": "11·13_一云层不透明度",
+    "二云层方块风格": "11·14_二云层方块风格",
+    "二云层覆盖率": "11·15_二云层覆盖率",
+    "二云层厚度": "11·16_二云层厚度",
+    "二云层柔度": "11·17_二云层柔度",
+    "一云层云团大小": "11·18_一云层云团大小",
+    "二云层云团大小": "11·19_二云层云团大小",
+    "方块云覆盖范围": "11·20_方块云覆盖范围",
     # 99 · 内部只读计算状态（沉底不干扰调参）
     "计算时间": "99·01_计算时间",
     "太阳当前可见度": "99·02_太阳当前可见度",

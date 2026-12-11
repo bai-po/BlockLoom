@@ -1,10 +1,10 @@
 """Native sky controls backed by persistent scene inputs and deferred commands."""
 
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
 
 import bpy
-from bpy.props import CollectionProperty, StringProperty
-from bpy.types import Context, PropertyGroup, Scene, UILayout
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, StringProperty
+from bpy.types import Context, Menu, Operator, PropertyGroup, Scene, UILayout
 
 from ..business.sky import sky_color, sky_inputs, sky_legacy
 from ..business.sky.sky import (
@@ -12,16 +12,26 @@ from ..business.sky.sky import (
     RESOURCE_VERSION,
     V6_SOURCE,
     WORLD_REFERENCE,
+    cloud_view_needs_upgrade,
     controller_for,
     root_for,
 )
 from ..business.sky.sky_modes import actual_structure
-from ..business.sky.sky_schema import NEUTRAL_COLOR, V6_PARAMETERS
+from ..business.sky.sky_schema import (
+    BLOCKY_LAYER_PARAMETERS,
+    NEUTRAL_COLOR,
+    V6_PARAMETERS,
+    V7_PARAMETERS,
+    param_native,
+)
 from ..business.sky.sky_state import SLOTS, VALUES, effective_values
 from ..core.runtime import mutation_allowed
 from ..module import sky as sky_module
 from ..util.resources import VERSION
 from . import common
+
+if TYPE_CHECKING:
+    from bpy.stub_internal.rna_enums import OperatorReturnItems
 
 STATE_PROPERTY: Final = "oxal_mc_studio_sky_ui"
 
@@ -33,13 +43,20 @@ FIELDS: Final[dict[str, tuple[str, bool | int | float | str | tuple[float, ...]]
     "sun_open": ("太阳参数", False),
     "moon_open": ("月亮参数", False),
     "stars_open": ("星空", False),
+    "milky_way_open": ("星河", False),
     "atmosphere_open": ("大气与天气", False),
     "aurora_open": ("极光", False),
     "volume_open": ("体积雾", False),
     "fog_open": ("天空雾参数", False),
     "tyndall_open": ("丁达尔雾参数", False),
     "cloud_open": ("云", False),
-    **{key: (caption, default) for key, (caption, default, _native) in V6_PARAMETERS.items()},
+    "cloud_lighting_open": ("云光照", False),
+    "cloud_range_open": ("云范围与阴影", False),
+    "cloud_blocky_open": ("方块棉花糖云参数", False),
+    "cloud_anime_open": ("动漫云参数", False),
+    **{key: (caption, default) for key, (caption, default, _native) in (
+        V6_PARAMETERS | V7_PARAMETERS | BLOCKY_LAYER_PARAMETERS
+    ).items()},
     "preset_keyframes": ("关键帧自动切换", False),
     "preset_slot": ("保存值", 1),
     "time": ("时间", 8.0),
@@ -228,11 +245,124 @@ def _mode(layout, label, mode, active: Any = False):
     item.mode = mode
 
 
+CLOUD_TYPE_OPTIONS = (
+    ("原版云", "ORIGINAL"),
+    ("EEVEE 柔光云", "SOFT"),
+    ("方块棉花糖云", "BLOCKY"),
+    ("动漫云", "ANIME"),
+)
+
+_BLOCKY_FOLLOW = {
+    "blocky_upper_coverage": "blocky_coverage",
+    "blocky_upper_softness": "blocky_softness",
+}
+_BLOCKY_LAYERS = (
+    ("一云层", ("blocky_lower_scale", "blocky_style", "blocky_coverage",
+               "blocky_thickness", "blocky_softness", "blocky_lower_opacity")),
+    ("二云层", ("blocky_upper_scale", "blocky_upper_style", "blocky_upper_coverage",
+               "blocky_upper_thickness", "blocky_upper_softness", "blocky_upper_opacity")),
+)
+
+
+class OXALMCSTUDIO_OT_sky_blocky_follow(Operator):
+    bl_idname = "oxal_mc_studio.sky_blocky_follow"
+    bl_label = "切换二云层跟随"
+    bl_description = "在跟随一云层与独立调节之间切换"
+    bl_options: ClassVar[Any] = {"INTERNAL", "UNDO"}
+
+    field: EnumProperty(items=[(name, FIELDS[name][0], "") for name in _BLOCKY_FOLLOW])
+    keyframe: BoolProperty(default=False, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context: Context):
+        scene = cast(Scene | None, context.scene)
+        return bool(scene and not (scene.library or scene.override_library)
+                    and mutation_allowed() and not sky_module.busy(scene.session_uid))
+
+    def execute(self, context: Context) -> "set[OperatorReturnItems]":
+        scene = cast(Scene, context.scene)
+        state = effective_values(scene)
+        index = sky_inputs.group_index(state)
+        field = sky_inputs.key(self.field, index)
+        path = sky_inputs.path(self.field, index)
+        if field not in scene:
+            return {"CANCELLED"}
+        animation = scene.animation_data
+        if animation and any(curve.data_path == path for curve in animation.drivers):
+            self.report({"WARNING"}, "该参数由驱动器控制")
+            return {"CANCELLED"}
+        before = scene[field]
+        if not self.keyframe:
+            scene[field] = float(getattr(state, _BLOCKY_FOLLOW[self.field])) if before < 0 else -1.0
+        try:
+            if (self.keyframe or scene.tool_settings.use_keyframe_insert_auto) and not scene.keyframe_insert(
+                path,
+            ):
+                raise RuntimeError("当前无法插入关键帧")
+        except RuntimeError as error:
+            scene[field] = before
+            self.report({"WARNING"}, str(error))
+            return {"CANCELLED"}
+        scene.update_tag()
+        return {"FINISHED"}
+
+
+def _blocky_layer_controls(options, ui, values):
+    stacked = not ui.wide(13)
+    index = sky_inputs.group_index(values)
+    if sky_inputs.key("blocky_extent", index) in ui.context.scene:
+        ui.prop(options, "blocky_extent", slider=False)
+    for title, fields in _BLOCKY_LAYERS:
+        layer = options.box()
+        layer.label(text=title)
+        for name in fields:
+            label = "不透明度" if name == "blocky_upper_opacity" else FIELDS[name][0]
+            parameter = layer.column(align=True)
+            if stacked:
+                parameter.label(text=label)
+            caption = "" if stacked else label
+            if name not in _BLOCKY_FOLLOW:
+                ui.prop(parameter, name, text=caption)
+                continue
+            field = sky_inputs.key(name, index)
+            row = parameter.row(align=True)
+            row.enabled = field in ui.context.scene
+            if getattr(values, name) < 0:
+                follow_caption = "跟随一层" if stacked else f"{label} · 跟随一层"
+                row.operator(OXALMCSTUDIO_OT_sky_blocky_follow.bl_idname, text=follow_caption,
+                             icon="LINKED", depress=True).field = name
+                key = row.operator(OXALMCSTUDIO_OT_sky_blocky_follow.bl_idname, text="", icon="KEY_HLT")
+                key.field = name
+                key.keyframe = True
+            else:
+                ui.prop(row, name, text=caption)
+                row.operator(OXALMCSTUDIO_OT_sky_blocky_follow.bl_idname, text="", icon="UNLINKED").field = name
+
+
+class OXALMCSTUDIO_MT_sky_cloud_type(Menu):
+    bl_idname = "OXALMCSTUDIO_MT_sky_cloud_type"
+    bl_label = "云类型"
+
+    def draw(self, context: Context):
+        layout = cast(UILayout, self.layout)
+        layout.operator_context = "INVOKE_DEFAULT"
+        scene = cast(Scene, context.scene)
+        root = root_for(scene)
+        if root is None or root.get(VERSION) != RESOURCE_VERSION:
+            return
+        cloud_type = actual_structure(controller_for(root)).get("cloud_type", 0)
+        for index, (label, intent) in enumerate(CLOUD_TYPE_OPTIONS):
+            item = layout.operator("oxal_mc_studio.sky_cloud_mode", text=label,
+                                   icon="RADIOBUT_ON" if index == cloud_type else "RADIOBUT_OFF")
+            item.mode = intent
+
+
 def _legacy_controls(box, ui, scene, controller, owner):
     standalone_v6 = bool(controller.get(V6_SOURCE))
-    heading = f"天空 v{RESOURCE_VERSION} · 原工程参数" if standalone_v6 else "旧版天空 · 原工程参数"
+    native_version = RESOURCE_VERSION if "10·24_云类型" in controller else "6"
+    heading = f"天空 v{native_version} · 原工程参数" if standalone_v6 else "旧版天空 · 原工程参数"
     box.label(text=heading, icon="WORLD")
-    if not standalone_v6:
+    if not standalone_v6 or native_version == "6":
         _action(box, f"一键升级到最新天空 (v{RESOURCE_VERSION})", "upgrade_sky", "FILE_REFRESH")
     if owner == controller and (controller.library or controller.override_library or
                                 tuple(controller.users_scene) != (scene,)):
@@ -244,23 +374,31 @@ def _legacy_controls(box, ui, scene, controller, owner):
                                    "sun_brightness", "sun_saturation", "day_saturation")),
         ("moon_open", "LIGHT_AREA", ("moon_phase", "moon_energy", "night_ambient", "moon_size",
                                      "moon_brightness", "moon_temperature", "moon_saturation", "night_saturation")),
-        ("stars_open", "WORLD", ("stars_enabled", "stars_brightness", "stars_density", "stars_size")),
-        ("volume_open", "VOLUME_DATA", ("fog_enabled", "fog_base", "fog_density", "fog_distance", "fog_transition")),
     )
-    if standalone_v6:
-        sections += (
-            ("atmosphere_open", "LIGHT_SUN", ("oklch_strength", "overcast", "rain", "halo_enabled",
-                                             "sun_halo_strength", "moon_halo_strength")),
-            ("aurora_open", "MOD_WAVE", ("aurora_enabled", "aurora_strength", "aurora_brightness", "aurora_blocky",
-                                        "aurora_speed", "aurora_fade", "aurora_transition")),
-        )
-    for section, icon, fields in sections:
-        controls = ui.section(box, section, icon)
-        if controls is not None:
-            for field in fields:
-                path = sky_legacy.input_path(owner, field)
-                if path is not None:
-                    controls.prop(owner, path, text=FIELDS[field][0])
+
+    def fields(controls, names):
+        if controls is None:
+            return
+        for field in names:
+            path = sky_legacy.input_path(owner, field)
+            if path is not None:
+                controls.prop(owner, path, text=FIELDS[field][0])
+
+    for section, icon, names in sections:
+        fields(ui.section(box, section, icon), names)
+    atmosphere = ui.section(box, "atmosphere_open", "LIGHT_SUN")
+    if atmosphere is not None:
+        if standalone_v6:
+            fields(atmosphere, ("oklch_strength", "overcast", "rain", "halo_enabled",
+                                "sun_halo_strength", "moon_halo_strength"))
+        fields(ui.section(atmosphere, "stars_open", "WORLD"),
+               ("stars_enabled", "stars_brightness", "stars_density", "stars_size"))
+        if standalone_v6:
+            fields(ui.section(atmosphere, "aurora_open", "MOD_WAVE"),
+                   ("aurora_enabled", "aurora_strength", "aurora_brightness", "aurora_blocky", "aurora_voxel_density",
+                    "aurora_seed", "aurora_speed", "aurora_fade", "aurora_transition"))
+    fields(ui.section(box, "volume_open", "VOLUME_DATA"),
+           ("fog_enabled", "fog_base", "fog_density", "fog_distance", "fog_transition"))
 
 
 def draw(layout: UILayout, context: Context):
@@ -304,6 +442,8 @@ def draw(layout: UILayout, context: Context):
         and controller is not None
         and (
             root.get(VERSION) != RESOURCE_VERSION
+            or param_native(controller, "blocky_lower_opacity") not in controller
+            or cloud_view_needs_upgrade(root)
             or not controller.get(sky_color.MARKER)
             or not controller.get(sky_color.CELESTIAL_MARKER)
         )
@@ -418,7 +558,8 @@ def draw(layout: UILayout, context: Context):
             )
 
     celestial = ui.section(box, "celestial_open", "WORLD")
-    has_atmosphere = root is None or root.get(VERSION) == RESOURCE_VERSION
+    has_atmosphere = root is None or root.get(VERSION) in {"6", RESOURCE_VERSION}
+    has_cloud_styles = root is not None and root.get(VERSION) == RESOURCE_VERSION
     if celestial is not None:
         ui.prop(celestial, "azimuth")
         if has_atmosphere:
@@ -477,8 +618,12 @@ def draw(layout: UILayout, context: Context):
                 else:
                     _action(tone, "启用天空配色", "enable_sky_colors", "COLOR")
             ui.prop(tone, saturation, text="饱和度")
+    atmosphere = ui.section(box, "atmosphere_open", "LIGHT_SUN") if has_atmosphere or not is_day else None
+    if atmosphere is not None:
+        if has_atmosphere:
+            ui.fields(atmosphere, "oklch_strength", "overcast", "rain")
         if not is_day:
-            stars = ui.section(celestial, "stars_open", "WORLD")
+            stars = ui.section(atmosphere, "stars_open", "WORLD")
             if stars is not None:
                 ui.fields(
                     stars,
@@ -491,23 +636,30 @@ def draw(layout: UILayout, context: Context):
                     "stars_fade",
                     "stars_transition",
                 )
+                if has_cloud_styles:
+                    shape = stars.row(align=True)
+                    shape.label(text="星星形状")
+                    index = sky_inputs.group_index(effective)
+                    owner = VALUES if index is None else f"{SLOTS}[{index}].values"
+                    for label, square in (("圆形", False), ("方形", True)):
+                        button = shape.operator("wm.context_set_boolean", text=label,
+                                                depress=effective.stars_square == square)
+                        button.data_path = f"scene.{owner}.stars_square"
+                        button.value = square
+                    milky_way = ui.section(stars, "milky_way_open", "WORLD")
+                    if milky_way is not None:
+                        ui.prop(milky_way, "milky_way_enabled", text="启用")
+                        ui.fields(milky_way, "milky_way_strength", "milky_way_density")
             if has_atmosphere:
-                aurora = ui.section(celestial, "aurora_open", "MOD_WAVE")
+                aurora = ui.section(atmosphere, "aurora_open", "MOD_WAVE")
                 if aurora is not None:
                     ui.prop(aurora, "aurora_enabled")
                     if effective.aurora_enabled:
                         ui.fields(
-                            aurora, "aurora_strength", "aurora_brightness", "aurora_blocky", "aurora_speed",
+                            aurora, "aurora_strength", "aurora_brightness", "aurora_blocky", "aurora_voxel_density", "aurora_seed", "aurora_speed",
                             "aurora_fade", "aurora_transition",
                         )
                         ui.paired(aurora, ("aurora_color_bottom", "底色"), ("aurora_color_top", "顶色"))
-
-    if has_atmosphere:
-        atmosphere = ui.section(box, "atmosphere_open", "LIGHT_SUN")
-        if atmosphere is not None:
-            ui.fields(atmosphere, "oklch_strength", "overcast", "rain")
-            # Halo controls moved into sun/moon sections above.
-
 
     eevee = scene.render.engine.startswith("BLENDER_EEVEE")
     volume = ui.section(box, "volume_open", "VOLUME_DATA")
@@ -556,73 +708,108 @@ def draw(layout: UILayout, context: Context):
         modes.enabled = root is not None and root.get(VERSION) in MODERN_VERSIONS
         applied = structure or {}
         _mode(modes, "启用云", "MASTER", applied.get("cloud_enabled"))
-        _mode(modes, "启用云光照", "LIGHT", applied.get("cloud_light"))
-        if eevee:
-            _mode(modes, "启用 Eevee 高级云光照", "ADVANCED", applied.get("cloud_advanced"))
-        _mode(modes, "启用云阴影", "SHADOW", applied.get("cloud_shadow"))
-        if (shading is not None and shading.type == "MATERIAL" and not shading.use_scene_lights
-                and applied.get("cloud_enabled") and (applied.get("cloud_light") or applied.get("cloud_advanced"))):
-            ui.note(cloud, "当前材质预览已关闭场景灯光。开启后可预览云光照。", "INFO")
-            cloud.prop(shading, "use_scene_lights", text="材质预览使用场景灯光")
-        if effective.auto_time:
-            ui.note(cloud, "云光照自动过渡：随天空自动时间启用", "CHECKMARK")
-        else:
-            ui.prop(cloud, "cloud_light_auto")
-        _mode(modes, "云光照阴影自动跟随高级模式", "LIGHT_SHADOW_AUTO", applied.get("cloud_shadow_auto"))
-        manual = modes.row()
-        manual.enabled = not applied.get("cloud_shadow_auto", True)
-        _mode(manual, "云光照阴影（手动）", "LIGHT_SHADOW", applied.get("cloud_light_shadow"))
-        if effective.cloud_light_auto or effective.auto_time:
-            for title, energy, angle, transition in (
-                ("日间 / 日出", "cloud_day_energy", "cloud_day_angle", "cloud_sunrise"),
-                (
-                    "夜间 / 日落",
-                    "cloud_night_energy",
-                    "cloud_night_angle",
-                    "cloud_sunset",
-                ),
-            ):
-                ui.note(cloud, title)
-                ui.paired(cloud, (energy, "强度"), (angle, "角度"))
-                ui.fields(cloud, transition)
-        else:
-            ui.note(cloud, "手动云光照")
-            ui.paired(cloud, ("cloud_day_energy", "强度"), ("cloud_day_angle", "角度"))
-        if eevee:
-            ui.note(cloud, "云距离和阴影距离越大，渲染开销越高。", "INFO")
-            quality = cloud.box()
-            quality.enabled = root is not None and root.get(VERSION) == RESOURCE_VERSION
-            quality.label(text="阴影投影精度 · 明确应用")
-            for key, label in (("ORIGINAL", "恢复各灯原值"), ("LARGE", "适合大范围 · 0.01"),
-                               ("WIDE", "更大范围 · 0.02")):
-                quality.operator("oxal_mc_studio.sky_shadow_quality", text=label).quality = key
-            ui.note(quality, "数值更大时阴影更粗、占缓存更少；影响本天空灯投射的所有物体阴影。原值默认保留。", "INFO")
+        cloud_type = applied.get("cloud_type", 0)
+        if has_cloud_styles:
+            row = modes.row(align=True)
+            row.label(text="云类型")
+            row.menu(OXALMCSTUDIO_MT_sky_cloud_type.bl_idname, text=CLOUD_TYPE_OPTIONS[cloud_type][0])
         ui.prop(cloud, "cloud_moving")
         ui.fields(cloud, "cloud_height", "cloud_rotation")
-        ui.fields(cloud, "cloud_distance", "cloud_shadow_distance")
-        _action(cloud, "应用云范围", "cloud_apply", "CHECKMARK")
-        pending = structure is not None and any(getattr(state, key) != structure[key] for key in ("cloud_distance", "cloud_shadow_distance"))
-        ui.note(cloud, "云范围待应用" if pending else "云范围已应用", "TIME" if pending else "CHECKMARK")
-        ui.note(cloud, "模式点击立即应用；范围需明确应用。关闭及范围外对象实际移除，不支持结构关键帧。", "INFO")
         if effective.cloud_moving:
             ui.prop(cloud, "cloud_speed")
         ui.prop(cloud.row(align=True), "cloud_speed_mode", text="", expand=True)
-        ui.prop(
-            cloud,
-            "cloud_offset",
-            text="手动云位移（叠加）" if effective.cloud_moving else "手动云位移",
-        )
+        ui.prop(cloud, "cloud_offset", text="手动云位移 X" if has_cloud_styles else "手动云位移")
+        if has_cloud_styles:
+            ui.prop(cloud, "cloud_offset_y")
+        if cloud_type == 2:
+            options = ui.section(cloud, "cloud_blocky_open", "CUBE")
+            if options is not None:
+                if controller is not None and param_native(controller, "blocky_lower_opacity") in controller:
+                    _blocky_layer_controls(options, ui, effective)
+                else:
+                    ui.fields(options, "blocky_style", "blocky_coverage", "blocky_thickness",
+                              "blocky_softness", "blocky_upper_opacity")
+                    ui.note(options, "一键升级可更新原装云材质并启用独立图层。", "INFO")
+        elif cloud_type == 3:
+            options = ui.section(cloud, "cloud_anime_open", "MOD_FLUIDSIM")
+            if options is not None:
+                for name in ("anime_scale", "anime_distance", "anime_coverage", "anime_thickness", "anime_softness"):
+                    ui.prop(options, name)
+        else:
+            lighting = ui.section(cloud, "cloud_lighting_open", "LIGHT_SUN")
+            if lighting is not None:
+                lighting.enabled = root is not None and root.get(VERSION) in MODERN_VERSIONS
+                _mode(lighting, "启用云光照", "LIGHT", applied.get("cloud_light"))
+                if eevee:
+                    _mode(lighting, "启用 Eevee 高级云光照", "ADVANCED", applied.get("cloud_advanced"))
+                _mode(lighting, "启用云阴影", "SHADOW", applied.get("cloud_shadow"))
+                if (shading is not None and shading.type == "MATERIAL" and not shading.use_scene_lights
+                        and applied.get("cloud_enabled") and (applied.get("cloud_light") or applied.get("cloud_advanced"))):
+                    ui.note(lighting, "当前材质预览已关闭场景灯光。开启后可预览云光照。", "INFO")
+                    lighting.prop(shading, "use_scene_lights", text="材质预览使用场景灯光")
+                if effective.auto_time:
+                    ui.note(lighting, "云光照自动过渡：随天空自动时间启用", "CHECKMARK")
+                else:
+                    ui.prop(lighting, "cloud_light_auto")
+                _mode(lighting, "云光照阴影自动跟随高级模式", "LIGHT_SHADOW_AUTO", applied.get("cloud_shadow_auto"))
+                manual = lighting.row()
+                manual.enabled = not applied.get("cloud_shadow_auto", True)
+                _mode(manual, "云光照阴影（手动）", "LIGHT_SHADOW", applied.get("cloud_light_shadow"))
+                if effective.cloud_light_auto or effective.auto_time:
+                    for title, energy, angle, transition in (
+                        ("日间 / 日出", "cloud_day_energy", "cloud_day_angle", "cloud_sunrise"),
+                        (
+                            "夜间 / 日落",
+                            "cloud_night_energy",
+                            "cloud_night_angle",
+                            "cloud_sunset",
+                        ),
+                    ):
+                        ui.note(lighting, title)
+                        ui.paired(lighting, (energy, "强度"), (angle, "角度"))
+                        ui.fields(lighting, transition)
+                else:
+                    ui.note(lighting, "手动云光照")
+                    ui.paired(lighting, ("cloud_day_energy", "强度"), ("cloud_day_angle", "角度"))
+            window = ui.section(cloud, "cloud_range_open", "FULLSCREEN_ENTER")
+            if window is not None:
+                if eevee:
+                    ui.note(window, "云距离和阴影距离越大，渲染开销越高。", "INFO")
+                    quality = window.box()
+                    quality.enabled = root is not None and root.get(VERSION) in {"6", RESOURCE_VERSION}
+                    quality.label(text="阴影投影精度 · 明确应用")
+                    for key, label in (("ORIGINAL", "恢复各灯原值"), ("LARGE", "适合大范围 · 0.01"),
+                                       ("WIDE", "更大范围 · 0.02")):
+                        quality.operator("oxal_mc_studio.sky_shadow_quality", text=label).quality = key
+                    ui.note(quality, "数值更大时阴影更粗、占缓存更少；影响本天空灯投射的所有物体阴影。原值默认保留。", "INFO")
+                ui.fields(window, "cloud_distance", "cloud_shadow_distance")
+                _action(window, "应用云范围", "cloud_apply", "CHECKMARK")
+                pending = structure is not None and any(getattr(state, key) != structure[key] for key in ("cloud_distance", "cloud_shadow_distance"))
+                ui.note(window, "云范围待应用" if pending else "云范围已应用", "TIME" if pending else "CHECKMARK")
+                ui.note(window, "模式点击立即应用；范围需明确应用。关闭及范围外对象实际移除，不支持结构关键帧。", "INFO")
 
 
 def register():
-    bpy.utils.register_class(OXALMCSTUDIO_PG_sky_preset_item)
+    registered = []
     try:
+        for cls in _SKY_UI_CLASSES:
+            bpy.utils.register_class(cls)
+            registered.append(cls)
         common.register_state(OXALMCSTUDIO_PG_sky_ui, STATE_PROPERTY)
     except Exception:
-        bpy.utils.unregister_class(OXALMCSTUDIO_PG_sky_preset_item)
+        for cls in reversed(registered):
+            bpy.utils.unregister_class(cls)
         raise
 
 
 def unregister():
     common.unregister_state(OXALMCSTUDIO_PG_sky_ui, STATE_PROPERTY)
-    bpy.utils.unregister_class(OXALMCSTUDIO_PG_sky_preset_item)
+    for cls in reversed(_SKY_UI_CLASSES):
+        bpy.utils.unregister_class(cls)
+
+
+_SKY_UI_CLASSES = (
+    OXALMCSTUDIO_PG_sky_preset_item,
+    OXALMCSTUDIO_MT_sky_cloud_type,
+    OXALMCSTUDIO_OT_sky_blocky_follow,
+)

@@ -1,12 +1,186 @@
-"""Read-only proof for retiring only unchanged legacy celestial helpers."""
+"""Read-only contracts for the owned celestial helpers and World shader."""
 
 import ast
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 from ...util.node_layout import is_layout_frame
-from ...util.ownership import require_owned
+from ...util.ownership import DATA_UID, REGISTRY, require_owned
+
+
+def _shader_node(tree, name, kind) -> Any:
+    node = tree.nodes.get(name)
+    if node is None or node.type != kind or node.mute:
+        raise ValueError("天空节点已被替换或禁用，保留原 World：" + name)
+    return node
+
+
+def _shader_link(source, destination):
+    links = destination.links
+    if len(links) != 1 or links[0].from_socket != source or links[0].is_muted or not links[0].is_valid:
+        raise ValueError("天空节点连接已更改，保留原 World：" + destination.node.name)
+
+
+def _identity_mapping(fcurve):
+    points = tuple(fcurve.keyframe_points)
+    if fcurve.sampled_points or (fcurve.group and fcurve.group.mute):
+        return False
+    return not points or (
+        len(points) == 2 and fcurve.extrapolation == "LINEAR" and all(
+            tuple(point.co) == (index, index) and point.interpolation in {"BEZIER", "LINEAR"}
+            and all(abs(handle.x - handle.y) < 1e-7 for handle in (point.handle_left, point.handle_right))
+            for index, point in enumerate(points)
+        )
+    )
+
+
+def _star_base_output(group, stars):
+    """At zero gain, the verified group computes base + color * (gain * fade)."""
+    if group.animation_data and (group.animation_data.drivers or group.animation_data.action
+                                 or group.animation_data.nla_tracks):
+        raise ValueError("星空组包含动画或驱动，保留原 World")
+    entry = _shader_node(group, "组输入", "GROUP_INPUT")
+    output = _shader_node(group, "组输出", "GROUP_OUTPUT")
+    add = _shader_node(group, "Stars_Plus_MW", "VECT_MATH")
+    scale = _shader_node(group, "MW_Final", "VECT_MATH")
+    gain = _shader_node(group, "MW_Gain", "MATH")
+    base = _shader_node(group, "混合 (旧版).002", "MIX_RGB").outputs[0]
+    if (not output.is_active_output or add.operation != "ADD" or scale.operation != "SCALE"
+            or gain.operation != "MULTIPLY"):
+        raise ValueError("星河合成算法已更改，保留原 World")
+    _shader_link(entry.outputs["星河强度"], gain.inputs[0])
+    _shader_link(gain.outputs[0], scale.inputs["Scale"])
+    _shader_link(base, add.inputs[0])
+    _shader_link(scale.outputs[0], add.inputs[1])
+    _shader_link(add.outputs[0], output.inputs["星光"])
+    existing = stars.outputs.get("基础星光")
+    if existing is not None:
+        if existing.type != "RGBA":
+            raise ValueError("星空组已有同名自定义接口，保留原 World")
+        _shader_link(base, output.inputs["基础星光"])
+    elif any(item.name == "基础星光" for item in group.interface.items_tree):
+        raise ValueError("星空组已有同名自定义接口，保留原 World")
+    return base, output, existing is None
+
+
+def world_shader_plan(scene, root, controller, world):
+    """Prove only the paths where rendering changes. Keep user colors, images and other nodes."""
+    import bpy
+
+    from . import sky, sky_schema
+    from .sky_repair import ROLES, _no_animation, curve, matches
+
+    if not isinstance(world, bpy.types.World) or not world.node_tree or scene.world != world:
+        raise ValueError("请先激活此天空的原 World")
+    if sky.WORLD_SHADER_REVISION in world:
+        raise ValueError("未知 World 着色器修订，保留原工程")
+    tree = world.node_tree
+    stars = _shader_node(tree, "OXAL_Stars", "GROUP")
+    group = stars.node_tree
+    if not group:
+        raise ValueError("原星空组已替换或删除，保留原 World")
+    require_owned(root, (root, controller, world, group))
+    if any(item.library or item.override_library for item in (root, controller, world, group)):
+        raise ValueError("天空包含链接或覆盖，保留原 World")
+    users = bpy.data.user_map(subset=(world, group))
+    # Opening older files on 5.3 may retain a second copy of these exact
+    # property references in Blender's separate system-property storage.
+    stores = [root]
+    system = getattr(root, "bl_system_properties_get", lambda: None)()
+    if system is not None:
+        stores.append(system)
+    world_refs = group_refs = 0
+    for store in stores:
+        world_refs += int(store.get(sky.WORLD_REFERENCE) == world)
+        world_refs += int(store.get(ROLES, {}).get("world") == world)
+        registry = store.get(REGISTRY, {})
+        world_refs += int(registry.get(world[DATA_UID]) == world)
+        group_refs += int(registry.get(group[DATA_UID]) == group)
+    if (users.get(world, set()) - {scene, root} or scene.user_of_id(world) != 1
+            or root.user_of_id(world) != world_refs or users.get(group, set()) - {world, root}
+            or world.user_of_id(group) != 1 or root.user_of_id(group) != group_refs):
+        raise ValueError("World 或星空组另有显式引用，保留所有使用者")
+
+    composite = _shader_node(tree, "OXAL世界日月合成", "ADD_SHADER")
+    ambient = _shader_node(tree, "OXAL_SkyStarsMoonAmbient", "ADD_SHADER")
+    occult = _shader_node(tree, "OXAL_StarMoonOcclusion", "MIX_SHADER")
+    combined = _shader_node(tree, "OXAL_SkyPlusStars", "ADD_SHADER")
+    base_sky = _shader_node(tree, "背景", "BACKGROUND")
+    light = _shader_node(tree, "OXAL_StarLight", "BACKGROUND")
+    _shader_link(base_sky.outputs[0], combined.inputs[0])
+    _shader_link(light.outputs[0], combined.inputs[1])
+    _shader_link(combined.outputs[0], occult.inputs[1])
+    _shader_link(base_sky.outputs[0], occult.inputs[2])
+    _shader_link(occult.outputs[0], ambient.inputs[0])
+    _shader_link(stars.outputs["星光"], light.inputs["Color"])
+
+    guarded: set[str] = {node.path_from_id("mute") for node in (stars, composite, ambient, occult, combined, base_sky, light)}
+    native_drivers = set()
+
+    def binding(socket, expression: str, *variables):
+        paths = [(name, controller, sky_schema.native_path(controller, field)) for name, field in variables]
+        path = socket.path_from_id("default_value")
+        fcurve = curve(tree, path)
+        if (socket.is_linked or any(sky_schema.native_name(controller, field) not in controller for _, field in variables)
+                or not matches(tree, path, expression, paths) or fcurve is None or fcurve.driver is None
+                or not _identity_mapping(fcurve)
+                or any(v.targets[0].use_fallback_value for v in fcurve.driver.variables)):
+            raise ValueError("天空强度或轨道绑定已更改，保留原 World：" + socket.node.name)
+        native_drivers.add(path)
+        guarded.add(path)
+        return expression, paths, float(socket.default_value != 0)
+
+    star_driver = binding(light.inputs["Strength"], "visibility*brightness",
+                          ("visibility", "星空当前可见度"), ("brightness", "星空亮度"))
+    gates: list[tuple[str, Any, Any, Any, tuple[str, list, float]]] = [
+        ("星光", ambient.inputs[0], occult.outputs[0], base_sky.outputs[0], star_driver)
+    ]
+    for label, field, index in (("太阳", "太阳画面亮度", 1), ("月亮", "月亮亮度", 0)):
+        body = _shader_node(tree, "OXAL世界" + label + "·世界画面", "BACKGROUND")
+        guarded.add(body.path_from_id("mute"))
+        value = binding(body.inputs["Strength"], "b*v*(1-ov)*(1-rn)", ("b", field),
+                        ("v", label + "当前可见度"), ("ov", "阴天系数"), ("rn", "雨天系数"))
+        _shader_link(body.outputs[0], composite.inputs[index])
+        gates.append((label, composite.inputs[index], body.outputs[0], None, value))
+    milky_driver = binding(stars.inputs["星河强度"], "strength if enabled else 0",
+                           ("strength", "星河强度"), ("enabled", "星河开关"))
+    star_output = _star_base_output(group, stars)
+
+    normal = _shader_node(tree, "纹理坐标", "TEX_COORD").outputs["Normal"]
+    rotations = {}
+    for body in ("太阳", "月亮"):
+        prefix = "OXAL世界" + body + "·"
+        current = normal
+        for suffix, mode, variable, field in (("逆方位", "AXIS_ANGLE", "az", "天体方位"),
+                                               ("逆斜角", "Y_AXIS", "tilt", "轨道斜角")):
+            node = _shader_node(tree, prefix + suffix, "VECTOR_ROTATE")
+            guarded.update(node.path_from_id(field_name) for field_name in ("mute", "rotation_type", "invert"))
+            if node.rotation_type != mode or node.invert:
+                raise ValueError("日月旋转模式已更改，保留原 World")
+            _shader_link(current, node.inputs[0])
+            for index, expected in ((1, (0., 0., 0.)), (2, (0., 0., 1.))):
+                socket = node.inputs[index]
+                guarded.add(socket.path_from_id("default_value"))
+                if socket.is_linked or tuple(socket.default_value) != expected:
+                    raise ValueError("日月旋转基准已更改，保留原 World")
+            binding(node.inputs["Angle"], "-" + variable + "*pi/180", (variable, field))
+            current = node.outputs[0]
+        orbit = _shader_node(tree, prefix + "逆轨道", "VECTOR_ROTATE").inputs[0]
+        _shader_link(current, orbit)
+        rotations[body] = (current, orbit)
+
+    names = ["BlockLoom · " + label + "可见分支" for label in ("星光", "太阳", "月亮", "星河")]
+    if any(name in tree.nodes for name in names):
+        raise ValueError("World 已有同名用户节点，保留原工程")
+    reserved = tuple('nodes["' + name + '"]' for name in names)
+    _no_animation(tree, guarded, prefixes=reserved)
+    forbidden = guarded - native_drivers
+    if tree.animation_data and any(item.data_path in forbidden or item.data_path.startswith(reserved)
+                                   for item in tree.animation_data.drivers):
+        raise ValueError("待更新的天空节点已有自定义驱动，保留原 World")
+    return gates, stars, star_output, milky_driver, light.inputs["Color"], rotations
 
 
 def _value(value):
@@ -37,6 +211,10 @@ def _drivers(owner, roles, *, helper=False):
         for variable in curve.driver.variables:
             targets = []
             for target in variable.targets:
+                if variable.type == "CONTEXT_PROP" and target.id is None:
+                    targets.append((target.context_property, target.data_path, target.use_fallback_value,
+                                    _value(target.fallback_value)))
+                    continue
                 role = "SELF" if target.id == owner else roles.get(target.id)
                 if role is None:
                     raise ValueError("旧日月辅助对象含无法证明来源的驱动目标，未隐藏")
