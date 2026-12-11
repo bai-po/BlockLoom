@@ -922,7 +922,9 @@ def world_shader_needs_upgrade(root):
 
 def cloud_view_needs_upgrade(root):
     """Compatibility entry used by the panel for the managed sky's visual revisions."""
-    return cloud_materials_need_upgrade(root) or world_shader_needs_upgrade(root)
+    from .sky_repair import aurora_view_needs_upgrade
+
+    return cloud_materials_need_upgrade(root) or world_shader_needs_upgrade(root) or aurora_view_needs_upgrade(root)
 
 
 def _link_style(root, settings):

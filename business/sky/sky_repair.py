@@ -25,6 +25,8 @@ from . import sky_schema
 
 ROLES = "oxal_mc_studio_sky_roles"
 AURORA_COLLECTION = "OXAL · 极光"
+AURORA_VIEW_REVISION = "oxal_sky_aurora_view_revision"
+CURRENT_AURORA_VIEW = 1
 FOG_MATERIALS = ("WXR · 天空雾 · 参数整理", "OXAL · 丁达尔体积雾")
 ELEVATION_INPUTS = ("太阳高度正弦", "月亮高度正弦")
 
@@ -632,6 +634,103 @@ def _replace_cloud_clip_nodes(material, group):
             tree.links.new(node.outputs[key], link.to_socket)
         source.outputs[0].driver_remove("default_value")
         tree.nodes.remove(source)
+
+
+def _aurora_carrier(root):
+    collections = [child for child in root.children if child.name.split(".")[0] == AURORA_COLLECTION]
+    if len(collections) == 1 and len(collections[0].all_objects) == 1:
+        carrier = collections[0].all_objects[0]
+        if carrier.type == "MESH" and carrier.active_material is not None:
+            return collections[0], carrier
+    return None
+
+
+def aurora_view_needs_upgrade(root):
+    aurora = _aurora_carrier(root)
+    return aurora is not None and AURORA_VIEW_REVISION not in aurora[1].active_material
+
+
+def _add_aurora_view_fade(material, clip_group):
+    """Fade the additive emission before the view clips the existing carrier."""
+    tree = material.node_tree
+    emission = tree.nodes.get("Emission") if tree else None
+    additive = tree.nodes.get("Additive_Aurora") if tree else None
+    output = tree.nodes.get("Output") if tree else None
+    if (emission is None or emission.type != "EMISSION" or additive is None
+            or additive.type != "ADD_SHADER" or output is None or output.type != "OUTPUT_MATERIAL"
+            or not output.is_active_output
+            or not any(link.to_node == additive for link in emission.outputs[0].links)
+            or not any(link.to_socket == output.inputs["Surface"] for link in additive.outputs[0].links)):
+        raise ValueError("旧极光的发光输出已修改，保留原材质")
+    strength = emission.inputs["Strength"]
+    path = strength.path_from_id("default_value")
+    _no_animation(tree, {path})
+    if strength.is_linked or curve(tree, path) is not None:
+        raise ValueError("旧极光的发光强度已有自定义绑定，保留原材质")
+
+    nodes = []
+    try:
+        def add(kind, label, offset, vertical=0):
+            node = tree.nodes.new(kind)
+            nodes.append(node)
+            node.name = node.label = label
+            node.location = (emission.location.x - offset, emission.location.y - 280 - vertical)
+            return node
+
+        camera = add("ShaderNodeCameraData", "Aurora View Depth", 820)
+        clip = add("ShaderNodeGroup", "Aurora View Clipping", 820, 175)
+        clip.node_tree = clip_group
+        fraction = add("ShaderNodeMath", "Aurora Relative View Depth", 620)
+        fraction.operation = "DIVIDE"
+        tree.links.new(camera.outputs["View Z Depth"], fraction.inputs[0])
+        tree.links.new(clip.outputs["Clip End"], fraction.inputs[1])
+
+        fade = add("ShaderNodeMapRange", "Aurora Far Clip Fade", 420)
+        fade.interpolation_type = "SMOOTHERSTEP"
+        fade.clamp = True
+        fade.inputs["From Min"].default_value = .72
+        fade.inputs["From Max"].default_value = .98
+        fade.inputs["To Min"].default_value = 1.0
+        fade.inputs["To Max"].default_value = 0.0
+        tree.links.new(fraction.outputs[0], fade.inputs["Value"])
+
+        attenuated = add("ShaderNodeMath", "Aurora Faded Emission", 210)
+        attenuated.operation = "MULTIPLY"
+        attenuated.inputs[0].default_value = strength.default_value
+        tree.links.new(fade.outputs[0], attenuated.inputs[1])
+        tree.links.new(attenuated.outputs[0], strength)
+        material[AURORA_VIEW_REVISION] = CURRENT_AURORA_VIEW
+    except Exception:
+        for node in reversed(nodes):
+            tree.nodes.remove(node)
+        raise
+
+
+def _cloud_clip_group(root):
+    from . import sky
+
+    for obj in root[sky.STYLE_COLLECTIONS]["2"].objects:
+        tree = obj.active_material.node_tree if obj.type == "MESH" and obj.active_material else None
+        node = tree.nodes.get("OXAL Cloud View Clipping") if tree is not None else None
+        if node is not None and node.type == "GROUP" and node.node_tree is not None and "Clip End" in node.outputs:
+            return node.node_tree
+    raise ValueError("天空缺少可复用的云层裁剪设置，保留原极光")
+
+
+def _upgrade_aurora_view(scene, root):
+    aurora = _aurora_carrier(root)
+    if aurora is None:
+        raise ValueError("天空缺少唯一的极光光幕，保留原工程")
+    collection, carrier = aurora
+    material = carrier.active_material
+    group = _cloud_clip_group(root)
+    ids = (collection, carrier, carrier.data, material, group)
+    require_owned(root, ids)
+    require_no_external_users(scene, root, (material,))
+    if any(item.library or item.override_library for item in ids):
+        raise ValueError("旧极光含链接或外部覆盖，保留原工程")
+    _add_aurora_view_fade(material, group)
+    return "已添加极光远端淡出，保留原极光控件和动画"
 
 
 def _upgrade_cloud_view(scene, root, controller):
@@ -1476,6 +1575,8 @@ def upgrade_to_latest(scene):
         completed = _upgrade_cloud_view(scene, root, controller)
     elif sky.world_shader_needs_upgrade(root):
         completed = _upgrade_world_shader(scene, root, controller, world)
+    elif aurora_view_needs_upgrade(root):
+        completed = _upgrade_aurora_view(scene, root)
     if completed is not None:
         if (sky.cloud_view_needs_upgrade(root) or not controller.get(sky_color.MARKER)
                 or not controller.get(sky_color.CELESTIAL_MARKER)):

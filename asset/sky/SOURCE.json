@@ -196,9 +196,17 @@
       "sha256": "a323c86667647df78b85c3df4d468a6cb462bf28947aabf407b21ac081f6f0f2",
       "reviewed_preview_sha256": "6de93573e7808d45ed228b52dcb92de50cedbe0911875103385c353966997a74",
       "notes": "Marshmallow cloud retains the reviewed seven lower and five upper optical samples and the 0.875 phase amplitude. The preview-only A34 comparison material is excluded from the shipped asset. Other sky effects and existing user controls are retained."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "a323c86667647df78b85c3df4d468a6cb462bf28947aabf407b21ac081f6f0f2",
+      "sha256": "cbf95c4017e0143770261994b66fbf14e6e8a87cb7dc36c3492324f2d667bbd9",
+      "notes": "The existing additive aurora fades from 72% to 98% of the active view far clip using the shared cloud clipping group. It preserves the carrier, optical samples, appearance before fade, and all native aurora inputs."
     }
   ],
-  "revised_sha256": "a323c86667647df78b85c3df4d468a6cb462bf28947aabf407b21ac081f6f0f2",
+  "revised_sha256": "cbf95c4017e0143770261994b66fbf14e6e8a87cb7dc36c3492324f2d667bbd9",
   "revision_note": "v7 keeps the four cloud types, manual local-Y motion, square stars and the Milky Way. It extends the bundled native marshmallow, anime and aurora controls under the same compatible sky identity.",
   "v6_revision_note": "v6 sky asset: optimized 8-step 0-pow pre-baked single-quad 3D raymarched aurora at Z=420m (4 verts / 1 face, 1x overdraw, 261 nodes vs 624, daytime/off zero-cost culling, 06·11_极光随机种子, user-calibrated 1.0 defaults, 8-phase moon UV anti-bleed, deeper midnight sky)",
   "v7_effect_upgrade_contracts": [
