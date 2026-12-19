@@ -23,6 +23,11 @@ _ROBE_TRACK = "袍摆跟腿 · 滑轨"
 _ROBE_COLLECTION = "袍摆 · 独立控制"
 _SELECTOR_WIDTH = 3.0
 WITCH_HAT_BONE = "女巫帽"
+PIGLIN_NOSES = frozenset(
+    prefix + species
+    for prefix in ("", "baby_")
+    for species in ("piglin", "piglin_brute", "zombified_piglin")
+)
 WITCH_HAT_STRETCH = "帽子跟随头部拉伸"
 _HAT_STRETCH_SLIDER = "外观 · 帽子拉伸"
 _RED_EYE_GROUP = "红瞳 · 原生开关"
@@ -1176,6 +1181,18 @@ def ensure(root, rig, objects, track, *, species=None):
     from .creature_armor_fit import ensure_armored_robe
 
     _hide_helper_lattices(objects)
+
+    # The snout and adult tusks are already weighted to this head-local bone.
+    # Only unlock the freshly appended controller, retaining its rest pose and rotation.
+    if root.get("blockloom_creature_key") in PIGLIN_NOSES:
+        rig.pose.bones["鼻子"].lock_location = (False, False, False)
+        # Blender 5 hides unassigned bones while collections are soloed.
+        controls = _visible_control_collection(rig)
+        if controls is not None:
+            for name in ("鼻子", "L.耳朵", "R.耳朵"):
+                bone = rig.data.bones.get(name)
+                if bone is not None and not bone.collections:
+                    controls.assign(bone)
 
     # 1. Restore all hidden driven left-side appearance controllers (eyes, blind_eye_red, hat).
     for bname in _LEFT_APPEARANCE_BONES:

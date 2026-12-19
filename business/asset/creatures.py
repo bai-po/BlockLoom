@@ -12,6 +12,7 @@ from mathutils import Vector
 
 from ...core.runtime import ensure_mutation_allowed
 from ...util.animation_edit import require_property_edit
+from ...util.bone_visibility import assign_hidden_collection, set_bone_hidden
 from ...util.ownership import (
     owned_ids,
     owns,
@@ -37,8 +38,8 @@ ROOT = Path(__file__).resolve().parents[2] / "asset" / "creature"
 LIBRARY = ROOT / "creatures_0_1_32.blend"
 CREATURE_ID = "blockloom.creature"
 CREATURE_SOURCE_VERSION = "0.1.32"
-CREATURE_VERSION = "0.1.38"
-CREATURE_REVISION = 18
+CREATURE_VERSION = "0.1.42"
+CREATURE_REVISION = 22
 RIG = "blockloom_creature_rig"
 
 
@@ -79,13 +80,43 @@ def display_name(name):
     return ("幼年" if family.startswith("幼年") else "") + label
 
 
+def _has_wrist_controls(rig):
+    return rig.type == "ARMATURE" and all(
+        side + name in rig.pose.bones
+        for side in ("L.", "R.") for name in ("手腕", "胳膊控制器")
+    )
+
+
+def _revised_face(root):
+    from .creature_controls import PIGLIN_NOSES
+    from .creature_eye_opening import SKELETON_EYES
+
+    key = root.get("blockloom_creature_key")
+    return key in PIGLIN_NOSES or key in SKELETON_EYES
+
+
 def needs_upgrade(root):
-    if (root.get("blockloom_creature_version") == "0.1.37"
-            and root.get("blockloom_creature_asset_revision", 0) >= 17
-            and (rig := root.get(RIG)) and not rig.get("oxal_humanoid_armor_supported")):
-        return False
-    return (root.get("blockloom_creature_version") != CREATURE_VERSION
-            or root.get("blockloom_creature_asset_revision", 0) < CREATURE_REVISION)
+    from . import creature_mouth
+    from .creature_split_lift import has_split_sockets
+
+    version = root.get("blockloom_creature_version")
+    revision = root.get("blockloom_creature_asset_revision", 0)
+    if creature_mouth.supports(root) and root.get(creature_mouth.VERSION, 0) < creature_mouth.REVISION:
+        return True
+    if version == "0.1.41" and revision >= 21:
+        return _revised_face(root)
+    if version == "0.1.40" and revision >= 20:
+        return has_split_sockets(root) or _revised_face(root)
+    rig = root.get(RIG)
+    # Revision 20 only affects characters with a functional blink control.
+    # Earlier revisions also changed wrists (19) and armor (18).
+    if rig and rig.type == "ARMATURE" and "双眼 · 眨眼" not in rig.pose.bones:
+        if version == "0.1.39" and revision >= 19:
+            return False
+        if ((version == "0.1.38" and revision >= 18)
+                or (version == "0.1.37" and revision >= 17 and not rig.get("oxal_humanoid_armor_supported"))):
+            return _has_wrist_controls(rig)
+    return version != CREATURE_VERSION or revision < CREATURE_REVISION
 
 
 def instances(scene):
@@ -159,6 +190,15 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         if len(rigs) != 1 or root.get("blockloom_creature_version") != CREATURE_SOURCE_VERSION:
             raise ValueError("生物资源版本或骨架不匹配")
         rig = rigs[0]
+        if rig.pose and _has_wrist_controls(rig):
+            bones = rig.pose.bones
+            for side in ("L.", "R."):
+                tip = bones.get(side + "手端IK")
+                if (tip is None or tip.parent != bones[side + "手腕"]
+                        or bones[side + "胳膊控制器"].custom_shape_transform != tip):
+                    raise ValueError("生物资源缺少手端跟随骨，请检查插件安装包")
+                assign_hidden_collection(rig, tip.bone)
+                set_bone_hidden(tip)
         fit_imported_limbs(txn, root.get("blockloom_creature_key"), tuple(root.all_objects))
         for key in (
             "oxal_humanoid_player_arms",
@@ -245,9 +285,11 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         parent.children.link(root)
         layer = resolve_view_layer(scene)
         layer.update()
+        from . import creature_mouth, creature_split_lift
         from .asset_geometry import Creation
         from .creature_controls import ensure as ensure_creature_controls
         from .creature_eye_emission import install as install_eye_emission
+        from .creature_eye_opening import ensure as ensure_eye_opening
         from .creature_head_squish import ensure as ensure_head_squish
         from .creature_limb_styles import ensure_creature
         ensure_creature(root, rig, tuple(root.all_objects), txn.track)
@@ -256,9 +298,19 @@ def load(scene, options, *, source_rig=None, bake_parent=False):
         eye_tx = links.enter_context(Creation())
         if install_eye_emission(eye_tx, root, proven=txn.owned):
             txn.owned.update(eye_tx.ids)
+        ensure_eye_opening(root, rig, txn.track)
+        creature_split_lift.ensure(root, rig, txn.track)
+        creature_mouth.ensure(root, rig, txn.track)
         if source_rig is not None:
             from ..human.human_migrate_animation import copy_animation
+            from .creature_skins import copy_overrides
 
+            if _revised_face(root) or creature_split_lift.has_split_sockets(root) or creature_mouth.supports(root):
+                source = selected_instance(scene, (source_rig,))
+                if source is None or source[RIG] != source_rig:
+                    raise ValueError("无法确认旧生物的贴图归属")
+                creature_mouth.retain_original_face(source, rig)
+                copy_overrides(source, root, txn.track)
             skipped_paths = set()
             copied = {**copy_animation(txn, source_rig, rig, skipped_paths=skipped_paths),
                       "skipped_paths": sorted(skipped_paths)}

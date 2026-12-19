@@ -1445,6 +1445,8 @@ def _restore_creature_continuous(scene, root, rig):
         use_double_sided_materials(txn)
         if digest := root.get(creature_packs.PACK):
             creature_packs.replace(staged, digest, txn.track)
+        from .creature_skins import inherit
+        inherit(root, staged)
         src_rig = next(o for o in staged.all_objects if o.type == "ARMATURE")
         restored_lats = _restore_missing_lattices(txn, staged, src_rig)
         lat_by_base = {_base_name(o.name): o for o in root.all_objects if o.type == "LATTICE"}

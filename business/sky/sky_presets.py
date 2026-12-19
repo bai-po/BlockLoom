@@ -12,7 +12,12 @@ import bpy
 from ...core.runtime import ensure_mutation_allowed
 from .sky_schema import (
     AURORA_COLORS,
+    AURORA_FLOW_PARAMETERS,
+    AURORA_MOTION_PARAMETERS,
+    AURORA_STYLE_PARAMETERS,
     COLOR_KEYS,
+    FADE_PARAMETERS,
+    LEGACY_CLOUD_RANGES,
     LIGHT_COLOR_SOURCES,
     NEUTRAL_COLOR,
     V6_PARAMETERS,
@@ -22,7 +27,16 @@ from .sky_schema import (
 from .sky_state import SLOT_COUNT, VALUES, effective_snapshot
 
 FORMAT = "oxal-lib-sky"
-FORMAT_VERSION = 7
+FORMAT_VERSION = 12
+# Only v10 (A8) had a separate clock and displacement controls.
+_V10_FLOW_RANGES = {
+    "aurora_flow_speed": (-10, 10),
+    "aurora_flow_amount": (0, 3),
+    "aurora_flow_scale": (0.25, 5),
+    "aurora_flow_shimmer": (0, 1),
+    "aurora_flow_direction": (-3600, 3600),
+    "aurora_flow_phase": (-360000, 360000),
+}
 MAX_BYTES = 131072
 
 
@@ -43,7 +57,8 @@ def read(path: Path) -> dict:
         raise ValueError("天空预设格式不兼容；旧插件预设不会自动转换")
     if not isinstance(data.get("parameters"), dict):
         raise TypeError("天空预设缺少参数")
-    parameters = data["parameters"]
+    # A portable preset that predates the separate block-cloud extent used four tiles.
+    parameters = {"blocky_extent": LEGACY_CLOUD_RANGES["blocky_extent"], **data["parameters"]}
     if data["version"] in {1, 2}:
         parameters = {**dict.fromkeys(COLOR_KEYS - LIGHT_COLOR_SOURCES.keys() - AURORA_COLORS, NEUTRAL_COLOR), **parameters}
     if data["version"] < 4:
@@ -52,6 +67,19 @@ def read(path: Path) -> dict:
         parameters = {**{key: default for key, (_, default, _) in V6_PARAMETERS.items()}, **parameters}
     if data["version"] <= 5:
         parameters = {**{key: default for key, (_, default, _) in V7_PARAMETERS.items()}, **parameters}
+    if data["version"] >= 8 and not FADE_PARAMETERS.keys() <= parameters.keys():
+        raise ValueError("天空预设缺少淡出距离")
+    if data["version"] >= 9 and not AURORA_MOTION_PARAMETERS.keys() <= parameters.keys():
+        raise ValueError("天空预设缺少极光运动参数")
+    if data["version"] >= 10 and not AURORA_FLOW_PARAMETERS.keys() <= parameters.keys():
+        raise ValueError("天空预设缺少极光本体流动参数")
+    if data["version"] >= 12 and not AURORA_STYLE_PARAMETERS.keys() <= parameters.keys():
+        raise ValueError("天空预设缺少极光移动方式或光束设置")
+    if data["version"] == 10:
+        for key, (minimum, maximum) in _V10_FLOW_RANGES.items():
+            value = parameters.pop(key, None)
+            if type(value) not in (int, float) or not minimum <= value <= maximum:
+                raise ValueError(f"旧版极光流动参数无效：{key}")
     return {
         "name": str(data.get("name", path.stem))[:120],
         "parameters": validated(parameters),

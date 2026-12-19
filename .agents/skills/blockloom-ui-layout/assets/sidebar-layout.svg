@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="464" viewBox="0 0 720 464" role="img" aria-labelledby="title desc">
+  <title id="title">BlockLoom N 侧栏架构</title>
+  <desc id="desc">ui/sidebar.py 在 3D 视图的 UI 区声明五个平级面板。按 bl_order 从上到下为品牌版本行、白珀人模、OXAL天空、OXAL物品栏和 OXAL资产库。每行箭头指向对应绘制入口。联系区默认展开，四个业务面板默认收起。</desc>
+  <style>
+    svg {
+      --ink: #172e46; --sub: #475d72; --edge: #9fb0c0; --line: #d6e0ea;
+      --accent: #245da2; --tint: #edf4fc; --brand: #106e62; --mint: #e5f6ef;
+      font-family: "Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --ink: #e6edf6; --sub: #b6c6d8; --edge: #73889f; --line: #3a4a5e;
+        --accent: #9ecbff; --tint: #1c3551; --brand: #85e4cc; --mint: #153d38;
+      }
+    }
+    text { fill: var(--ink); font-size: 16px }
+    .title { font-weight: 700; font-size: 20px }
+    .code, .order { font-family: Consolas, "SFMono-Regular", monospace; font-weight: 600 }
+    .detail { fill: var(--sub); font-size: 15px }
+    .wire { stroke: var(--edge); stroke-width: 1.6; fill: none; stroke-linecap: round; stroke-linejoin: round }
+    .rule { stroke: var(--line); fill: none }
+    .node { --color: var(--accent); --bg: var(--tint) }
+    .contact { --color: var(--brand); --bg: var(--mint) }
+    .node rect { fill: var(--bg) }
+    .node .order, .node .code, .caret { fill: var(--color) }
+    .label { font-size: 17px; font-weight: 600 }
+  </style>
+  <g class="root">
+    <g fill="none" stroke="var(--accent)" stroke-width="2">
+      <rect x="5" y="10" width="30" height="24" rx="4"/>
+      <path d="M24 11v22M28 17h3m-3 5h3m-3 5h3"/>
+    </g>
+    <text class="title" x="49" y="29">BlockLoom N 侧栏</text>
+    <text class="code source" x="310" y="28">ui/sidebar.py</text>
+    <text class="detail region" x="711" y="28" text-anchor="end">VIEW_3D  /  UI</text>
+  </g>
+  <path class="wire tree" d="M20 43V359q0 10 10 10h14M20 81h24M20 153h24M20 225h24M20 297h24"/>
+  <g class="node contact" transform="translate(0 81)">
+    <rect x="44" y="-24" width="216" height="48" rx="9"/>
+    <text class="order" x="69" y="6" text-anchor="middle">0</text>
+    <path class="caret" d="M93 -4h12l-6 8z"/>
+    <text class="label" x="117" y="6">品牌与版本</text>
+    <path class="wire arrow" d="M269 0h28m-6 -5 6 5-6 5"/>
+    <g class="destination" transform="translate(310 0)">
+      <text class="code" y="-5">OXALMCSTUDIO_PT_sidebar.draw()</text>
+      <text class="detail" y="18">图标、名称和版本常显 · 官网与 QQ 群可折叠</text>
+    </g>
+  </g>
+  <g class="node" transform="translate(0 153)">
+    <rect x="44" y="-24" width="216" height="48" rx="9"/>
+    <text class="order" x="69" y="6" text-anchor="middle">10</text>
+    <path class="caret" d="M96 -6v12l8-6z"/>
+    <text class="label" x="117" y="6">白珀人模</text>
+    <path class="wire arrow" d="M269 0h28m-6 -5 6 5-6 5"/>
+    <g class="destination" transform="translate(310 0)">
+      <text class="code" y="-5">human.draw()</text>
+      <text class="detail" y="18">实例与导入 · 人模功能 · 物品绑定 · 皮肤</text>
+    </g>
+  </g>
+  <g class="node" transform="translate(0 225)">
+    <rect x="44" y="-24" width="216" height="48" rx="9"/>
+    <text class="order" x="69" y="6" text-anchor="middle">20</text>
+    <path class="caret" d="M96 -6v12l8-6z"/>
+    <text class="label" x="117" y="6">OXAL天空</text>
+    <path class="wire arrow" d="M269 0h28m-6 -5 6 5-6 5"/>
+    <g class="destination" transform="translate(310 0)">
+      <text class="code" y="-5">sky.draw()</text>
+      <text class="detail" y="18">加载与预设 · 时间 · 日月 · 大气与天气 · 体积雾 · 云</text>
+    </g>
+  </g>
+  <g class="node" transform="translate(0 297)">
+    <rect x="44" y="-24" width="216" height="48" rx="9"/>
+    <text class="order" x="69" y="6" text-anchor="middle">30</text>
+    <path class="caret" d="M96 -6v12l8-6z"/>
+    <text class="label" x="117" y="6">OXAL物品栏</text>
+    <path class="wire arrow" d="M269 0h28m-6 -5 6 5-6 5"/>
+    <g class="destination" transform="translate(310 0)">
+      <text class="code" y="-5">inventory.draw()</text>
+      <text class="detail" y="18">导入视角 · 相机与手部 · 添加与管理实例</text>
+    </g>
+  </g>
+  <g class="node" transform="translate(0 369)">
+    <rect x="44" y="-24" width="216" height="48" rx="9"/>
+    <text class="order" x="69" y="6" text-anchor="middle">40</text>
+    <path class="caret" d="M96 -6v12l8-6z"/>
+    <text class="label" x="117" y="6">OXAL资产库</text>
+    <path class="wire arrow" d="M269 0h28m-6 -5 6 5-6 5"/>
+    <g class="destination" transform="translate(310 0)">
+      <text class="code" y="-5">assets.draw()</text>
+      <text class="detail" y="18">方块物品 · 粒子 · 生物 · 图片 · 附魔 · 描边 · 资源包</text>
+    </g>
+  </g>
+  <g class="legend" transform="translate(0 418)">
+    <path class="rule" d="M5 0H715"/>
+    <text class="detail" x="6" y="30">数字为 bl_order 默认顺序</text>
+    <path fill="var(--brand)" d="M310 20h12l-6 8z"/>
+    <text class="detail" x="333" y="30">联系区默认展开</text>
+    <path fill="var(--accent)" d="M510 18v12l8-6z"/>
+    <text class="detail" x="531" y="30">业务面板默认收起</text>
+  </g>
+</svg>

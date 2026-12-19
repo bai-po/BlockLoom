@@ -59,14 +59,14 @@ def plan(root, controller, settings):
         groups.add(group)
     if len(groups) != 1 or cloud.light_linking.receiver_collection in groups or cloud.light_linking.blocker_collection in groups:
         raise ValueError("日月与专属云灯的链接边界已改变，未修改共享云层状态")
-    domain = sky._dependency_domain(root)
     scenes = tuple(controller.users_scene)
     if len(scenes) != 1 or root not in tuple(scenes[0].collection.children_recursive):
         raise ValueError("天空控制器不再属于唯一场景，未改变共享链接")
     # Blender includes the owning Scene in link-collection user_map results.
-    domain.add(scenes[0])
     users = bpy.data.user_map(subset=tuple(groups))
-    if any(user not in domain for references in users.values() for user in references):
+    references = {user for group_users in users.values() for user in group_users}
+    references.discard(scenes[0])
+    if not sky._contains_dependencies(root, references):
         raise ValueError("云层链接集合被其它数据引用，未改变其它灯的受光范围")
     return result
 

@@ -44,12 +44,6 @@ def world_model(transaction, collection, root, identifier, material_for):
     from .asset_special import entity
 
     short = identifier.split(":")[-1]
-    if short in {"item_frame", "glow_item_frame"}:
-        descriptor = {"model": "minecraft:block/" + short}
-        obj = geometry.elements(transaction, short, catalog.model(descriptor["model"]), material_for, descriptor)
-        collection.objects.link(obj)
-        obj.parent = root
-        return True
     if short.endswith(("_boat", "_raft")):
         chest = "_chest_" in short
         raft = short.endswith("_raft")
@@ -200,11 +194,15 @@ def bed_variants(transaction, collection, root, identifier, state, material_for)
         if variant == color:
             objects = initial_objects
         else:
-            descriptors, _ = catalog.plan("minecraft:" + variant + "_bed", state=state)
+            descriptors, _ = catalog.plan(
+                "minecraft:" + variant + "_bed", state=state,
+                complete=bool(root.get("oxal_mc_studio_complete_structure", True)),
+            )
             objects = []
             for number, descriptor in enumerate(descriptors):
                 data = catalog.model(descriptor["model"])
                 obj = geometry.elements(transaction, variant + " bed " + str(number), data, material_for, descriptor)
+                obj["oxal_mc_studio_structure_part"] = descriptor.get("_oxal_structure_part", state["part"])
                 collection.objects.link(obj)
                 obj.parent = root
                 objects.append(obj)

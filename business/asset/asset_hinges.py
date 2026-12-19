@@ -87,7 +87,9 @@ def chest_motion(root,parts,collection,*,lid_name="lid",lock_name="lock",bottom_
     moving = Box.enclosing(points,basis)
     obstacles = []
     moving_objects = {obj for obj,_ in _geometry(lid,root)} | ({obj for obj,_ in _geometry(lock,root)} if lock is not None else set())
-    for obj in tuple(collection.objects):
+    # The asset collection also contains unrelated instances. Test the host
+    # geometry in this hinge's local space, including its boat or minecart.
+    for obj in root.children_recursive:
         if obj.type != "MESH" or obj in moving_objects or obj.get("oxal_mc_studio_effect_geometry"):
             continue
         transform = model_matrix(obj,root)

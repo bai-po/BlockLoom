@@ -18,7 +18,13 @@ from .human_parts import (
     _forget,
     _restore_materials,
 )
-from .human_source import CURRENT, DATA, armor_declaration, armor_path, model_version
+from .human_source import (
+    DATA,
+    SKIN_BOOT_VERSIONS,
+    armor_declaration,
+    armor_path,
+    model_version,
+)
 from .human_state import OWNER, PARTS, SOURCE_NAME, key, path
 from .native_ankle import ANKLE_MODIFIERS
 
@@ -101,7 +107,7 @@ def leg_plate_bone(obj):
 
 
 def model_uses_leg_plates(root):
-    return model_version(root) in {"2.4.14", "2.4.15", "2.4.16", "2.4.17", "2.4.18"}
+    return model_version(root) in {"2.4.14", "2.4.15", "2.4.16", "2.4.17", "2.4.18", "2.4.19", "2.4.20", "2.4.21"}
 
 
 def _boot_bone(obj):
@@ -112,7 +118,7 @@ def _boot_bone(obj):
 def needs_skin_boot(root, obj):
     from .segmented_armor import uses_outward_relief
 
-    return (model_version(root) == CURRENT and _boot_bone(obj) is not None
+    return (model_version(root) in SKIN_BOOT_VERSIONS and _boot_bone(obj) is not None
             and not uses_outward_relief(obj)
             and obj.get(BOOT_BINDING) != SKIN_BOOT_BINDING)
 
@@ -919,7 +925,7 @@ def set_parts(root, rig, parts, enabled, *, repair=False):
                     _restore_materials(obj, state)
                 states[obj] = state
                 initialize_geometry(obj, leg_rig=rig if native_profile else None,
-                                    track=tx.track if model_version(root) == CURRENT else None)
+                                    track=tx.track if model_version(root) in SKIN_BOOT_VERSIONS else None)
             kept = set(incoming)
             users = bpy.data.user_map(subset=tuple(tx.owned))
             while True:

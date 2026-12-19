@@ -101,6 +101,9 @@ def _controller(transaction, scene, collection, root, meshes):
             raise ValueError("方块控制骨架只读或被共用")
     if BONE in rig.data.bones or RAIL in rig.data.bones or VALUE in rig:
         raise ValueError("挖掘控件名称已被使用")
+    missing_controls = {key for key in (SIDE, BOTH) if key not in rig}
+    if existing and len(missing_controls) < 2 and _parts(root, meshes):
+        raise ValueError("已有同名的挖掘分格属性，未接管用户控制")
     path = f'["{VALUE}"]'
     previous_spec = rig.get("骨骼控件")
 
@@ -118,7 +121,7 @@ def _controller(transaction, scene, collection, root, meshes):
                 for name in (BONE, RAIL):
                     if name in bones:
                         bones.remove(bones[name])
-        for key in (SIDE, BOTH):
+        for key in missing_controls:
             if key in rig:
                 del rig[key]
 

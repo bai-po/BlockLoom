@@ -133,6 +133,25 @@ class AssetEndpoint(CommandEndpoint):
                 from ..ui.assets import publish_variant_editor
 
                 publish_variant_editor(state, result)
+            if "skin_owner" in result:
+                slots = state.mob_skin_slots
+                previous = slots[state.mob_skin_slot].identifier if (
+                    state.mob_skin_owner == result["skin_owner"] and 0 <= state.mob_skin_slot < len(slots)
+                ) else ""
+                state.mob_skin_owner = result["skin_owner"]
+                state.mob_skin_recent = result["skin_recent"]
+                for target, source, index, selected in (
+                    (slots, "skin_slots", "mob_skin_slot", previous),
+                    (state.mob_skin_rows, "skin_rows", "mob_skin_index", result["skin_selected"]),
+                ):
+                    target.clear()
+                    setattr(state, index, 0)
+                    for i, entry in enumerate(result[source]):
+                        row = target.add()
+                        row.identifier, row.label = entry["identifier"], entry["label"]
+                        row.name = row.label
+                        if row.identifier == selected:
+                            setattr(state, index, i)
             if "packs" in result:
                 state.packs.clear()
                 for item in result["packs"]:

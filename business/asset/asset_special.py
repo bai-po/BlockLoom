@@ -112,7 +112,12 @@ def _entity_mesh(transaction, name, cubes, atlas, mat, upright):
                 )
                 for point in selected
             )
-            faces.append(tuple(range(offset, offset + 4)))
+            # These atlas corners run clockwise when viewed from outside.
+            # Reverse the loops and their UVs together. The pot's single top
+            # sheet already faces up, unlike the sheet on its underside.
+            reverse = not (sy == 0 and name == "top geometry")
+            loop = tuple(range(offset, offset + 4))
+            faces.append(loop[::-1] if reverse else loop)
             a, b, c, d = rects[side]
             uv = [
                 (c / width, 1 - b / height),
@@ -120,7 +125,7 @@ def _entity_mesh(transaction, name, cubes, atlas, mat, upright):
                 (a / width, 1 - d / height),
                 (c / width, 1 - d / height),
             ]
-            if cube.get("mirror"):
+            if bool(cube.get("mirror")) != reverse:
                 uv.reverse()
             coordinates.append(uv)
         cuboids.append((cube_start,len(vertices)))
@@ -311,6 +316,26 @@ def build(transaction, collection, root, identifier, descriptor, material_for):
                 )
         from .asset_authored import normalize_world
         normalize_world(root, 2 / 3)
+        facing = descriptor.get("_oxal_state", {}).get("facing", "north")
+        angle = {"north": 0., "east": -math.pi/2, "south": math.pi, "west": math.pi/2}[facing]
+        rotation = Matrix.Rotation(angle, 4, "Z")
+        if animated:
+            for key in ("banner", "flag"):
+                top = parts[key]
+                top.matrix_basis = rotation @ top.matrix_basis
+        else:
+            # Static pivots are flattened at import. Keep object transforms
+            # stable when a later variant swaps the generated mesh data.
+            from .asset_hinges import model_matrix
+            for part in parts.values():
+                for mesh in part.children:
+                    if mesh.type != "MESH":
+                        continue
+                    local = model_matrix(mesh, root)
+                    if root["banner_wall"] and part == parts.get("pole"):
+                        mesh.data.transform(Matrix.Scale(0, 4))
+                    else:
+                        mesh.data.transform(local.inverted() @ rotation @ local)
     elif kind == "decorated_pot":
         parts = entity(
             transaction,
@@ -328,6 +353,16 @@ def build(transaction, collection, root, identifier, descriptor, material_for):
                 material_for("minecraft:entity/decorated_pot/decorated_pot_side"),
             )
         )
+        # The pot source uses a block corner and positive model Y up. Bake the
+        # change of basis into each panel so existing object and keyframe
+        # coordinates remain valid when repairing a previously imported pot.
+        from .asset_hinges import model_matrix
+        correction = Matrix.Translation((-.5, .5, 0)) @ Matrix.Rotation(math.pi, 4, "X")
+        for part in parts.values():
+            for mesh in part.children:
+                if mesh.type == "MESH":
+                    local = model_matrix(mesh, root)
+                    mesh.data.transform(local.inverted() @ correction @ local)
     elif kind == "conduit":
         parts = entity(
             transaction,
@@ -336,6 +371,7 @@ def build(transaction, collection, root, identifier, descriptor, material_for):
             "conduit_shell",
             material_for("minecraft:entity/conduit/base"),
         )
+        parts["conduit_shell"].location.z = .5
         for part in parts.values():
             if animated and part.name.startswith("conduit_shell"):
                 asset_effects.native(
@@ -385,6 +421,27 @@ def _pivot(transaction, collection, root, name, point):
     obj.parent = root
     obj.location = point
     return obj
+
+
+def add_bell(transaction, collection, root, material_for, *, animated):
+    """The four blockstate models contain the support only. Keep it stationary."""
+    from .asset_entity_geometry import bell_body
+    from .asset_states import register_control
+
+    body = bell_body(transaction, material_for)
+    collection.objects.link(body)
+    body["oxal_mc_studio_model_part"] = "钟体"
+    hinge = (0, 0, 13 / 16)
+    if not animated:
+        body.parent = root
+        body.location = hinge
+        return
+    pivot = _pivot(transaction, collection, root, "钟体摆动", hinge)
+    body.parent = pivot
+    for axis, label in enumerate(("钟体摆角X", "钟体摆角Y")):
+        key = "bell_angle_" + "xy"[axis]
+        register_control(root, key, label, label, -45.0, 45.0, 0.0)
+        driver(pivot, "rotation_euler", f"v*{math.pi / 180}", root, key, axis)
 
 
 def _attach(obj, pivot):
@@ -442,6 +499,8 @@ def _replace_owned_geometry(root):
 
 
 def _fence_gate(transaction, collection, root, identifier, state, material_for):
+    from .asset_components import ROLE
+
     descriptors, _ = catalog.plan(identifier, state={**state, "open": "false"})
     _replace_owned_geometry(root)
     asset_effects.control(root, "open", float(state.get("open") == "true"), 0.0, 1.0)
@@ -473,6 +532,7 @@ def _fence_gate(transaction, collection, root, identifier, state, material_for):
             )
             collection.objects.link(obj)
             obj.parent = root
+            obj.data[ROLE] = "gate/" + str(index)
             center = (element["from"][0] + element["to"][0]) / 2
             if 2 < center < 14:
                 _attach(obj, left if center < 8 else right)
@@ -563,4 +623,4 @@ def effects(transaction, collection, root, identifier, material_for):
     ):
         color = (0.2, 0.7, 1.0) if "soul" in short else (1.0, 0.58, 0.22)
         asset_effects.point_light(transaction, collection, root, color=color)
-        asset_effects.body_emission(root, {"minecraft:block/" + short})
+        asset_effects.body_emission(root, {"minecraft:block/" + short.removeprefix("waxed_")})

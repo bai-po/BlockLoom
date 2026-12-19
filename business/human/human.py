@@ -1,6 +1,6 @@
 """Independent BaiPo instances with native controls and explicit edit commands.
 
-Identity oxal.human / 2.4.18; NEW_INSTANCE; instance ownership.
+Identity oxal.human / 2.4.21; NEW_INSTANCE; instance ownership.
 Versioned native templates in human_source, pinned by SOURCE.json.
 No plugin driver functions, frame handlers, or playback-time reconstruction.
 """
@@ -21,6 +21,7 @@ import bpy
 
 from ...core.runtime import ensure_mutation_allowed
 from ...util.animation import action_fcurves
+from ...util.bone_visibility import assign_hidden_collection, set_bone_hidden
 from ...util.geometry_nodes import get_input, input_path, set_input
 from ...util.ownership import (
     REGISTRY,
@@ -45,6 +46,7 @@ from .human_source import (
     CURRENT,
     HEAD_HD_MARKER,
     LEGACY,
+    SKIN_BOOT_VERSIONS,
     body_path,
     is_skin_material,
     model_version,
@@ -388,7 +390,7 @@ def _private_materials(root: Any, transaction: AppendTransaction) -> None:
 
 def prepare_skin_shader_repair(transaction, root):
     """Migrate the selected Beta instance without replacing its skin material."""
-    if model_version(root) not in {"2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16", "2.4.17", "2.4.18"}:
+    if model_version(root) not in {"2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16", "2.4.17", "2.4.18", "2.4.19", "2.4.20", CURRENT}:
         return
     from .human_skin_shader import compact_lid_group, lid_group, validate_lid_faces
 
@@ -483,7 +485,7 @@ def _prepare_controls(root: Any, rig: Any, *, objects: Any = None, material_ids:
             feature, value = variant[obj]
             for attr in ("hide_viewport", "hide_render"):
                 _drive(obj, attr, root, f"value!={value}", {"value": feature})
-        if model_version(root) == CURRENT and any(_matches(obj, name) for name in (
+        if model_version(root) in SKIN_BOOT_VERSIONS and any(_matches(obj, name) for name in (
                 "L腿二层", "R腿二层", "L腿-官方二层", "R腿-官方二层")):
             variables = {"boots": "feet_enabled", "leggings": "legs_enabled"}
             covered = "boots and leggings"
@@ -724,6 +726,12 @@ class HumanTool:
                 ensure_limb_styles(rig, objects=limb_objects, track=tx.track)
                 from .head_squish import ensure as ensure_head_squish
                 ensure_head_squish(root, rig, tx.track)
+                # A 4.5 template loaded in 5.x can retain only pose visibility.
+                # Keep the wrist anchors out of both Edit and Pose selection.
+                for side in ("L.", "R."):
+                    tip = rig.pose.bones[side + "手端IK"]
+                    assign_hidden_collection(rig, tip.bone)
+                    set_bone_hidden(tip)
                 from . import human_eye_emission
                 eye_binding = human_eye_emission.target(root)
                 if eye_binding is not None:
@@ -742,6 +750,9 @@ class HumanTool:
                     )
 
                     prepare_layer_resolution(tx, root, tuple(root.all_objects), skin)
+                from .human_eye_opening import install as install_eye_opening
+
+                install_eye_opening(tuple(root.all_objects), rig)
                 root["oxal_human_skin_label"] = "默认皮肤"
                 if options.get("at_cursor"):
                     _place_at_cursor(root, rig, position)

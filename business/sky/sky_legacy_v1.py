@@ -11,7 +11,7 @@ from bpy.props import (
 )
 from bpy.types import PropertyGroup, Scene
 
-from .sky_schema import COLOR_KEYS, PARAMETERS, SPEED_ITEMS
+from .sky_schema import COLOR_KEYS, LEGACY_CLOUD_RANGES, PARAMETERS, SPEED_ITEMS
 
 VERSIONS = {"1", "2", "3"}
 VALUES = "oxal_lib_sky_values"
@@ -85,6 +85,9 @@ def _properties():
         ),
     }
     for key, (label, default, _native) in PARAMETERS.items():
+        # Old slot groups may have omitted values equal to their original RNA default.
+        if key in LEGACY_CLOUD_RANGES:
+            default = LEGACY_CLOUD_RANGES[key]
         if key in COLOR_KEYS:
             continue
         if isinstance(default, bool):

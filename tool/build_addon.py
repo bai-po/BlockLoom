@@ -23,7 +23,12 @@ CODE_DIRECTORIES = ("core", "business", "module", "operation", "ui", "util")
 ASSET_SUFFIXES = {".blend", ".png", ".webp", ".json", ".mcmeta"}
 RETIRED_ASSETS = frozenset(
     Path(f"asset/human/LAYER_RESOLUTION_2_4_{revision}.json") for revision in range(2, 8)
-)
+) | frozenset({
+    # Keep these historical source records in Git, outside the runtime ZIP.
+    Path("asset/library/effect_presets.json"),
+    Path("asset/library/freezing_particle_profile.json"),
+    Path("asset/library/native_effect/fire_shadow_roles207.json"),
+})
 
 
 def assignments(path: Path) -> dict[str, Any]:

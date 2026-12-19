@@ -37,6 +37,25 @@ def _snapshot(context: Context, action, destination="", *, part="", enabled=Fals
     scene = cast(Scene, context.scene)
     if action == "PACK_LIST":
         return {"action": action}
+    if action.startswith("MOB_SKIN_"):
+        from ..business.asset.creatures import selected_instance
+
+        state = cast("OXALMCSTUDIO_PG_assets_ui", getattr(context.window_manager, STATE_PROPERTY))
+        owner = selected_instance(scene, context.selected_objects)
+        if owner is None or (instance and owner[INSTANCE] != instance):
+            raise ValueError("请选中一个生物实例")
+        if action in {"MOB_SKIN_PACK", "MOB_SKIN_ORIGINAL"}:
+            digest = state.packs[state.pack_index].identifier if 0 <= state.pack_index < len(state.packs) else ""
+            return {"action": "PACK_APPLY" if action == "MOB_SKIN_PACK" else "PACK_RESTORE",
+                    "digest": digest, "instances": [], "creature_instances": [owner[INSTANCE]],
+                    "require_creature_match": True}
+        if action != "MOB_SKIN_LIST" and state.mob_skin_owner != owner[INSTANCE]:
+            raise ValueError("请刷新当前生物的皮肤库")
+        slots, rows = state.mob_skin_slots, state.mob_skin_rows
+        key = slots[state.mob_skin_slot].identifier if 0 <= state.mob_skin_slot < len(slots) else ""
+        ident = rows[state.mob_skin_index].identifier if 0 <= state.mob_skin_index < len(rows) else ""
+        return {"action": action, "instance": owner[INSTANCE], "key": part or key, "skin_id": ident,
+                "recent": (destination == "RECENT") if action == "MOB_SKIN_LIST" else state.mob_skin_recent}
     if action == "SHADER_LAYOUT":
         from ..business.shader_layout import request
 
@@ -344,7 +363,8 @@ class OXALMCSTUDIO_OT_asset_file(Operator):
     source_scene_uid: StringProperty(default="", options={"HIDDEN", "SKIP_SAVE"})
     options_json: StringProperty(default="", options={"HIDDEN", "SKIP_SAVE"})
     action: EnumProperty(
-        items=(("IMAGE", "图片资产", ""), ("PACK_ADD", "材质包入库", ""))
+        items=(("IMAGE", "图片资产", ""), ("PACK_ADD", "材质包入库", ""),
+               ("MOB_SKIN_FILE", "手动替换生物贴图", ""), ("MOB_SKIN_ADD", "生物皮肤入库", ""))
     )
 
     @classmethod
@@ -358,7 +378,7 @@ class OXALMCSTUDIO_OT_asset_file(Operator):
             self.image_item = self.action == "IMAGE" and options["kind"] == "ITEM"
             if self.image_item:
                 self.depth = options["depth"]
-            self.filter_glob = "*.png" if self.action == "IMAGE" else "*.zip"
+            self.filter_glob = "*.zip" if self.action == "PACK_ADD" else "*.png"
             self.options_json = json.dumps(options, ensure_ascii=False, allow_nan=False)
             cast(WindowManager, context.window_manager).fileselect_add(self)
         except (ValueError, TypeError, RuntimeError, KeyError) as error:

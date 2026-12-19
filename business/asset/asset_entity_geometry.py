@@ -1,4 +1,4 @@
-"""Source-derived dragon head and four distinct copper-statue meshes.
+"""Source-derived bell, dragon head and four distinct copper-statue meshes.
 
 The pinned vanilla mesh constructors supply cuboids, atlas offsets and poses;
 only declarative data is reused. Minecraft's renderer-wide orientation and item
@@ -35,6 +35,20 @@ def _cuboids(transaction: Any, name: str, cubes: list[dict], atlas: tuple, mater
         faces.extend(tuple(start + index for index in surface) for surface in surfaces)
         coordinates.extend(uv)
     return mesh_object(transaction, name, vertices, faces, coordinates, [material], [0] * len(faces))
+
+
+def bell_body(transaction, material_for):
+    """BellModel's two cuboids, relative to the hinge at the underside of the y=13 bar."""
+    return _cuboids(
+        transaction,
+        "钟体",
+        [
+            {"from": (-3, 0, -3), "size": (6, 7, 6), "uv": (0, 0)},
+            {"from": (-4, 7, -4), "size": (8, 2, 8), "uv": (0, 13)},
+        ],
+        (32, 32),
+        material_for("minecraft:entity/bell/bell_body"),
+    )
 
 
 def build(transaction: Any, collection: Any, root: Any, kind: str, material_for: Any, spec: dict | None = None) -> dict[str, Any]:

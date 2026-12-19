@@ -153,6 +153,8 @@ def _rotation(bone, delta):
 
 def apply_transform(rig, bone, transform, vector, frame, *, record):
     """Apply a confirmed view-space drag without invoking Blender's global auto-key."""
+    from .arm_follow import HandMove, supports
+
     ensure_mutation_allowed()
     if record:
         preflight_keys(rig, (bone,), transform)
@@ -163,6 +165,19 @@ def apply_transform(rig, bone, transform, vector, frame, *, record):
         return False
     prop = _properties(bone, transform)[0]
     old = tuple(getattr(bone, prop))
+    if transform == "MOVE" and supports(rig, bone) and not any(bone.lock_location):
+        hand = HandMove(rig, bone.name[:2], bpy.context)
+        try:
+            hand.move(hand.start + delta)
+            if (bone.location - hand.original).length < 1e-7:
+                hand.undo()
+                return False
+            if record:
+                insert_keys(rig, (bone,), frame, transform)
+        except Exception:
+            hand.undo()
+            raise
+        return True
     world = rig.matrix_world @ bone.matrix
     if transform == "MOVE":
         changed = world.copy()

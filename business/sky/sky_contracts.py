@@ -3,11 +3,25 @@
 import ast
 import hashlib
 import json
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from ...util.node_layout import is_layout_frame
 from ...util.ownership import DATA_UID, REGISTRY, require_owned
+
+
+def mirrored_registration(root, item):
+    system = getattr(root, "bl_system_properties_get", lambda: None)()
+    return system is not None and system.get(REGISTRY, {}).get(item[DATA_UID]) == item
+
+
+def only_registry_uses(root, item):
+    """Count only exact registry links, including 4.x files read by Blender 5.x."""
+    uid = item.get(DATA_UID)
+    if not isinstance(uid, str) or root.get(REGISTRY, {}).get(uid) != item:
+        return False
+    return root.user_of_id(item) == 1 + int(mirrored_registration(root, item))
 
 
 def _shader_node(tree, name, kind) -> Any:
@@ -65,17 +79,14 @@ def _star_base_output(group, stars):
     return base, output, existing is None
 
 
-def world_shader_plan(scene, root, controller, world):
-    """Prove only the paths where rendering changes. Keep user colors, images and other nodes."""
+def _private_world(scene, root, controller, world):
     import bpy
 
-    from . import sky, sky_schema
-    from .sky_repair import ROLES, _no_animation, curve, matches
+    from . import sky
+    from .sky_repair import ROLES
 
     if not isinstance(world, bpy.types.World) or not world.node_tree or scene.world != world:
         raise ValueError("请先激活此天空的原 World")
-    if sky.WORLD_SHADER_REVISION in world:
-        raise ValueError("未知 World 着色器修订，保留原工程")
     tree = world.node_tree
     stars = _shader_node(tree, "OXAL_Stars", "GROUP")
     group = stars.node_tree
@@ -102,6 +113,156 @@ def world_shader_plan(scene, root, controller, world):
             or root.user_of_id(world) != world_refs or users.get(group, set()) - {world, root}
             or world.user_of_id(group) != 1 or root.user_of_id(group) != group_refs):
         raise ValueError("World 或星空组另有显式引用，保留所有使用者")
+    return tree, stars, group
+
+
+def _check_world_channels(world, reserved, drivers):
+    """Protect both existing channels and paths that would become valid on upgrade."""
+    from .sky_repair import _no_animation
+
+    tree = world.node_tree
+    paths = tuple(reserved)
+    _no_animation(tree, prefixes=paths)
+    nested = tuple("node_tree." + path for path in paths)
+    _no_animation(world, prefixes=nested)
+    for owner, prefixes in ((tree, paths), (world, nested)):
+        for fc in owner.animation_data.drivers if owner.animation_data else ():
+            if fc.driver is None or (fc.data_path.startswith(prefixes) and (owner != tree or fc.data_path not in drivers)):
+                raise ValueError("World 节点有其他绑定，保留原 World")
+            for variable in fc.driver.variables:
+                for target in variable.targets:
+                    if ((target.id == tree and target.data_path.startswith(paths))
+                            or (target.id == world and target.data_path.startswith(nested))):
+                        raise ValueError("World 节点被自定义驱动引用，保留原 World")
+
+
+def _sampler_driver(controller):
+    from .sky_schema import param_path
+
+    return "use3d", [("use3d", controller, param_path(controller, "celestial_3d"))]
+
+
+def texture_selectors(world, controller, switch, *, installed):
+    """Check both legacy image sources and the actual paths to the rendered sky."""
+    from .sky_repair import curve, matches
+
+    tree = world.node_tree
+    signal = switch.outputs[0]
+    drivers = {signal.path_from_id("default_value")}
+    guarded = [switch.path_from_id()]
+    selectors = []
+    if len(signal.links) != 4:
+        raise ValueError("日月贴图选择已有额外连接，保留原 World")
+    for body in ("太阳", "月亮"):
+        prefix = f"OXAL世界{body}·"
+        flat = _shader_node(tree, prefix + "贴图", "TEX_IMAGE")
+        cube = _shader_node(tree, prefix + "3D贴图", "TEX_IMAGE")
+        for alpha in (False, True):
+            label = "透明度" if alpha else "贴图"
+            name = f"BlockLoom · {body}{label}采样"
+            legacy = _shader_node(tree, prefix + "日月" + label + "切换", "MIX_RGB")
+            if legacy.blend_type != "MIX" or legacy.use_clamp or legacy.use_alpha:
+                raise ValueError("日月贴图混合模式已自定义，保留原 World")
+            _shader_link(signal, legacy.inputs[0])
+            source = flat.outputs[int(alpha)]
+            if body == "月亮" and not alpha:
+                crop = _shader_node(tree, prefix + "2D防串边遮罩", "VECT_MATH")
+                if crop.operation != "SCALE":
+                    raise ValueError("月相防串边已自定义，保留原 World")
+                _shader_link(source, crop.inputs[0])
+                source = crop.outputs[0]
+            sources = (source, cube.outputs[int(alpha)])
+            for port, origin in enumerate(sources, 1):
+                _shader_link(origin, legacy.inputs[port])
+            if alpha:
+                destinations = [_shader_node(tree, prefix + "日月透明度值", "RGBTOBW").inputs[0]]
+            else:
+                destinations = [_shader_node(tree, prefix + "画面遮罩", "MIX_RGB").inputs[1]]
+                if body == "太阳":
+                    destinations.append(_shader_node(tree, prefix + "贴图亮度", "RGBTOBW").inputs[0])
+            guarded.extend((legacy.path_from_id(), f'nodes["{name}"]'))
+            if installed:
+                node = _shader_node(tree, name, "MIX")
+                if (node.data_type != ("FLOAT" if alpha else "VECTOR") or node.factor_mode != "UNIFORM"
+                        or not node.clamp_factor or node.clamp_result or node.inputs[0].is_linked
+                        or legacy.outputs[0].is_linked):
+                    raise ValueError("日月采样模式已修改，保留原 World")
+                drivers.add(node.inputs[0].path_from_id("default_value"))
+                for port, origin in enumerate(sources, 2 if alpha else 4):
+                    _shader_link(origin, node.inputs[port])
+                output = node.outputs[0 if alpha else 1]
+            else:
+                if name in tree.nodes:
+                    raise ValueError("日月采样名称已被占用，保留原 World")
+                output = legacy.outputs[0]
+            if len(output.links) != len(destinations):
+                raise ValueError("日月采样已有自定义输出，保留原 World")
+            for dest in destinations:
+                _shader_link(output, dest)
+            selectors.append((name, legacy, alpha, sources, destinations))
+
+    _check_world_channels(world, guarded, drivers)
+    for path in drivers:
+        fc = curve(tree, path)
+        if (not fc or fc.lock or fc.group or fc.array_index != 0 or not _identity_mapping(fc)
+                or not matches(tree, path, *_sampler_driver(controller))
+                or fc.driver.variables[0].targets[0].use_fallback_value):
+            raise ValueError("日月贴图选择驱动已自定义，保留原 World")
+    return selectors
+
+
+def transition_plan(scene, root, controller, world):
+    """Only retarget the three original binary visibility curves of a private World."""
+    from . import sky, sky_schema
+    from .sky_repair import curve, matches
+
+    tree, _, _ = _private_world(scene, root, controller, world)
+    if (world.get(sky.WORLD_SHADER_REVISION) != sky.CURRENT_WORLD_SHADER
+            or sky.WORLD_TRANSITIONS in world):
+        raise ValueError("World 版本或节点已更改，保留原工程")
+    plan = []
+    reserved = []
+    for label in ("星光", "太阳", "月亮"):
+        gate = _shader_node(tree, f"BlockLoom · {label}可见分支", "MIX_SHADER")
+        name = f"BlockLoom · {label}显隐"
+        if label == "星光":
+            _shader_link(_shader_node(tree, "背景", "BACKGROUND").outputs[0], gate.inputs[1])
+            visible = _shader_node(tree, "OXAL_StarMoonOcclusion", "MIX_SHADER")
+            destination = _shader_node(tree, "OXAL_SkyStarsMoonAmbient", "ADD_SHADER").inputs[0]
+            formula = "visibility*brightness"
+            fields = (("visibility", "星空当前可见度"), ("brightness", "星空亮度"))
+        else:
+            if gate.inputs[1].is_linked:
+                raise ValueError("天体显隐分支已自定义，保留原 World")
+            visible = _shader_node(tree, f"OXAL世界{label}·世界画面", "BACKGROUND")
+            destination = _shader_node(tree, "OXAL世界日月合成", "ADD_SHADER").inputs[1 if label == "太阳" else 0]
+            formula = "b*v*(1-ov)*(1-rn)"
+            fields = (("b", "太阳画面亮度" if label == "太阳" else "月亮亮度"),
+                      ("v", label + "当前可见度"), ("ov", "阴天系数"), ("rn", "雨天系数"))
+        _shader_link(visible.outputs[0], gate.inputs[2])
+        _shader_link(gate.outputs[0], destination)
+        path = gate.inputs[0].path_from_id("default_value")
+        fc = curve(tree, path)
+        variables = [(var, controller, sky_schema.native_path(controller, field)) for var, field in fields]
+        if (name in tree.nodes or gate.inputs[0].is_linked or len(gate.outputs[0].links) != 1
+                or not fc or fc.driver is None or fc.lock or fc.group or fc.array_index != 0 or not _identity_mapping(fc)
+                or not matches(tree, path, f"1.0 if ({formula}) != 0.0 else 0.0", variables)
+                or any(v.targets[0].use_fallback_value for v in fc.driver.variables)):
+            raise ValueError(f"{label}显隐驱动或插槽已自定义，保留原 World")
+        reserved.extend((gate.path_from_id(), f'nodes["{name}"]'))
+        plan.append((gate, name, fc))
+    _check_world_channels(world, reserved, {fc.data_path for _, _, fc in plan})
+    return plan
+
+
+def world_shader_plan(scene, root, controller, world):
+    """Prove only the paths where rendering changes. Keep user colors, images and other nodes."""
+    from . import sky, sky_schema
+    from .sky_repair import _no_animation, curve, matches
+
+    tree, stars, group = _private_world(scene, root, controller, world)
+    if sky.WORLD_SHADER_REVISION in world:
+        raise ValueError("未知 World 着色器修订，保留原工程")
 
     composite = _shader_node(tree, "OXAL世界日月合成", "ADD_SHADER")
     ambient = _shader_node(tree, "OXAL_SkyStarsMoonAmbient", "ADD_SHADER")
@@ -197,7 +358,7 @@ def _animation(owner):
         raise ValueError("旧日月辅助对象或材质包含用户 Action/NLA，未隐藏其动画")
 
 
-def _drivers(owner, roles, *, helper=False):
+def _drivers(owner, roles, *, helper=False, dump_expression=ast.dump):
     from .sky import _native_expression
 
     _animation(owner)
@@ -221,7 +382,7 @@ def _drivers(owner, roles, *, helper=False):
                 targets.append((role, target.data_path, target.bone_target, target.transform_type,
                                 target.transform_space, target.rotation_mode))
             variables.append((variable.name, variable.type, targets))
-        expression = ast.dump(ast.parse(_native_expression(curve.driver.expression), mode="eval"))
+        expression = dump_expression(ast.parse(_native_expression(curve.driver.expression), mode="eval"))
         modifiers = []
         for modifier in curve.modifiers:
             if modifier.type != "GENERATOR":
@@ -234,13 +395,29 @@ def _drivers(owner, roles, *, helper=False):
     return sorted(result)
 
 
-def _tree(tree, roles, members, seen=None):
+class ShaderEncoding(NamedTuple):
+    """Read prior checksums without rewriting the user's native node data."""
+
+    vector_only: bool = False
+    explicit_calls: bool = False
+    migrated_probe: bool = False
+
+    def expression(self, tree):
+        if self.explicit_calls and sys.version_info >= (3, 13):
+            return ast.dump(tree, show_empty=True)
+        return ast.dump(tree)
+
+
+NATIVE_ENCODING = ShaderEncoding()
+
+
+def _tree(tree, roles, members, seen=None, *, compact=None, encoding=NATIVE_ENCODING):
     seen = set() if seen is None else seen
     if tree in seen:
         raise ValueError("旧日月材质节点组递归，未隐藏")
     seen = {*seen, tree}
     members.add(tree)
-    drivers = _drivers(tree, roles)
+    drivers = _drivers(tree, roles, dump_expression=encoding.expression)
     animated = {(entry[0], entry[1]) for entry in drivers}
     records = []
     for node in sorted(tree.nodes, key=lambda node: node.name):
@@ -248,7 +425,15 @@ def _tree(tree, roles, members, seen=None):
             continue
         values = []
         for direction in ("inputs", "outputs"):
-            for index, socket in enumerate(getattr(node, direction)):
+            sockets = getattr(node, direction)
+            # Newer Vector Transform nodes prepend an unused LightIndex. Never
+            # discard an active, driven, edited or connected light input.
+            if (encoding.vector_only and direction == "inputs" and node.type == "VECT_TRANSFORM"
+                    and len(sockets) == 2 and sockets[0].identifier == "LightIndex"
+                    and sockets[0].is_unavailable and not sockets[0].is_linked and not sockets[1].is_linked
+                    and sockets[0].default_value == 0 and (sockets[0].path_from_id("default_value"), 0) not in animated):
+                sockets = sockets[1:]
+            for index, socket in enumerate(sockets):
                 if hasattr(socket, "default_value"):
                     path = socket.path_from_id("default_value")
                     value = _value(socket.default_value)
@@ -273,14 +458,26 @@ def _tree(tree, roles, members, seen=None):
             options.append(("image", (tuple(image.size), image.colorspace_settings.name,
                                       hashlib.sha256(image.packed_file.data).hexdigest())))
         group = getattr(node, "node_tree", None)
-        child = _tree(group, roles, members, seen) if group else None
+        child = None
+        if group and compact is None:
+            child = _tree(group, roles, members, seen, encoding=encoding)
+        elif group and compact is not None:
+            # A repeated march group has the same shader and target roles at all
+            # call sites. Share only within this read, never across scene edits.
+            if group not in compact:
+                nested = set()
+                content = _tree(group, roles, nested, seen, compact=compact, encoding=encoding)
+                digest = hashlib.sha256(json.dumps(content, ensure_ascii=False).encode()).hexdigest()
+                compact[group] = digest, nested
+            child, nested = compact[group]
+            members.update(nested)
         records.append((node.name, node.bl_idname, values, options, child))
     links = sorted((link.from_node.name, list(link.from_node.outputs).index(link.from_socket),
                     link.to_node.name, list(link.to_node.inputs).index(link.to_socket)) for link in tree.links)
     return records, links, drivers
 
 
-def fingerprint(obj, controller, *, root=None):
+def fingerprint(obj, controller, *, root=None, encoding=NATIVE_ENCODING):
     """Source names identify no scene data here: all target roles use exact IDs."""
     members = {obj, obj.data, controller}
     roles = {controller: "CONTROLLER"}
@@ -298,7 +495,7 @@ def fingerprint(obj, controller, *, root=None):
             raise ValueError("旧日月辅助对象或父级含约束，无法证明源契约，未隐藏")
         if member.modifiers:
             raise ValueError("旧日月辅助对象或父级含修改器，未隐藏用户模型")
-        drivers = _drivers(member, roles, helper=index == 0)
+        drivers = _drivers(member, roles, helper=index == 0, dump_expression=encoding.expression)
         paths = {(entry[0], entry[1]) for entry in drivers}
         values = []
         for name in ("location", "rotation_euler", "rotation_quaternion", "scale",
@@ -324,10 +521,20 @@ def fingerprint(obj, controller, *, root=None):
             raise ValueError("旧日月辅助对象的材质已被替换，未隐藏")
         members.add(material)
         _animation(material)
-        materials.append((material.surface_render_method, material.use_transparency_overlap,
-                          [(key, getattr(material, key)) for key in ("use_backface_culling", "use_backface_culling_shadow",
-                                                                    "use_backface_culling_lightprobe_volume") if hasattr(material, key)],
-                          _tree(material.node_tree, roles, members)))
+        flags = [(key, getattr(material, key)) for key in (
+            "use_backface_culling", "use_backface_culling_shadow", "use_backface_culling_lightprobe_volume",
+        ) if hasattr(material, key)]
+        # Blender 5 converts this flag on the stock 4.5 curtain and both volume
+        # materials. Only reconstruct the old value for a complete digest match.
+        if (encoding.migrated_probe and hasattr(material, "bl_system_properties_get")
+                and len(flags) == 3 and not flags[-1][1]):
+            outputs = [n for n in material.node_tree.nodes if n.type == "OUTPUT_MATERIAL"]
+            volume_only = len(outputs) == 2 and all(
+                n.inputs["Volume"].is_linked and not n.inputs["Surface"].is_linked for n in outputs)
+            if flags[0][1] == flags[1][1] and (flags[0][1] or volume_only):
+                flags[-1] = (flags[-1][0], True)
+        materials.append((material.surface_render_method, material.use_transparency_overlap, flags,
+                          _tree(material.node_tree, roles, members, encoding=encoding)))
     if root is not None:
         # Embedded shader trees are owned by their material, not the ID registry.
         require_owned(root, (item for item in members if not getattr(item, "is_embedded_data", False)))

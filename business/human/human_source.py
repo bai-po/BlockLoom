@@ -3,7 +3,7 @@
 Template selection does not authorize ownership or migrate an existing model.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,9 +11,10 @@ import bpy
 
 from ...util.resources import VERSION
 
-CURRENT = "2.4.18"
+CURRENT = "2.4.21"
 LEGACY = "2.4.0"
-UNIFIED_VERSIONS = frozenset({"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16", "2.4.17", CURRENT})
+UNIFIED_VERSIONS = frozenset({"2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.4.7", "2.4.8", "2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.4.13", "2.4.14", "2.4.15", "2.4.16", "2.4.17", "2.4.18", "2.4.19", "2.4.20", CURRENT})
+SKIN_BOOT_VERSIONS = frozenset({"2.4.18", "2.4.19", "2.4.20", CURRENT})
 HEAD_HD_MARKER = "oxal_human_head_hd_uv_schema"
 DATA = Path(__file__).resolve().parents[2] / "asset/human"
 HEAD_SOURCE = "头部 · 八型单网格"
@@ -50,8 +51,13 @@ _PROFILES = {
     "2.4.15": NativeProfile("2.4.15", "baip人模2.4.14", "oxal_baipo_mc_body_2_4_14.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
     "2.4.16": NativeProfile("2.4.16", "baip人模2.4.14", "oxal_baipo_mc_body_2_4_14.blend", "oxal_armor_parts_2_4_2.blend", "ARMOR_2_4_2.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
     "2.4.17": NativeProfile("2.4.17", "baip人模2.4.17", "oxal_baipo_mc_body_2_4_17.blend", "oxal_armor_parts_2_4_17.blend", "ARMOR_2_4_17.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
-    CURRENT: NativeProfile(CURRENT, "baip人模2.4.18", "oxal_baipo_mc_body_2_4_18.blend", "oxal_armor_parts_2_4_17.blend", "ARMOR_2_4_17.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
+    "2.4.18": NativeProfile("2.4.18", "baip人模2.4.18", "oxal_baipo_mc_body_2_4_18.blend", "oxal_armor_parts_2_4_17.blend", "ARMOR_2_4_17.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
+    "2.4.19": NativeProfile("2.4.19", "baip人模2.4.19", "oxal_baipo_mc_body_2_4_19.blend", "oxal_armor_parts_2_4_17.blend", "ARMOR_2_4_17.json", "LAYER_RESOLUTION_UNIFIED.json", "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"),
 }
+# 2.4.20 builds the lid keys on the private copy after the eight heads are joined.
+_PROFILES["2.4.20"] = replace(_PROFILES["2.4.19"], version="2.4.20")
+# 2.4.21 corrects UVs on private capes without replacing the shared source.
+_PROFILES[CURRENT] = replace(_PROFILES["2.4.20"], version=CURRENT)
 
 
 def profile(root=None) -> NativeProfile:

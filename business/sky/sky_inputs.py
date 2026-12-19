@@ -8,6 +8,8 @@ import bpy
 
 from ...util.animation import action_fcurves
 from .sky_schema import (
+    AURORA_MOTION_ITEMS,
+    AURORA_PATTERN_ITEMS,
     CLOUD_STRUCTURE_KEYS,
     COLOR_KEYS,
     PARAMETERS,
@@ -78,12 +80,21 @@ def configure(scene, name, value, index=None):
     if name in COLOR_KEYS:
         value = tuple(value)
     scene[field] = value
+    scene.id_properties_ui(field).update(**input_settings(name, value, existing))
+
+
+def input_settings(name, value, existing=False):
+    """Share native control metadata between standalone controllers and Scene slots."""
     caption,default,_ = PARAMETERS.get(name,(name,value,name))
     settings: dict[str, Any] = {"description": V6_DESCRIPTIONS.get(name, caption)}
     if not existing:
         settings["default"] = default if name in V6_DESCRIPTIONS else value
     if name in COLOR_KEYS:
         settings.update(subtype="COLOR", min=0.0, max=1.0, soft_min=0.0, soft_max=1.0, default=default)
+    elif name == "aurora_motion":
+        settings["items"] = list(AURORA_MOTION_ITEMS)
+    elif name == "aurora_pattern":
+        settings["items"] = list(AURORA_PATTERN_ITEMS)
     elif isinstance(default,str):
         settings["items"] = list(SPEED_ITEMS)
     elif not isinstance(default,bool):
@@ -93,7 +104,7 @@ def configure(scene, name, value, index=None):
             low,high = RANGES[name]
         soft_low,soft_high = SOFT_RANGES.get(name,(low,high))
         settings.update(min=low,max=high,soft_min=soft_low,soft_max=soft_high)
-    scene.id_properties_ui(field).update(**settings)
+    return settings
 
 
 def color_upgrade_value(scene, group, name, index, legacy_source):
@@ -118,6 +129,24 @@ def aliases():
         for name in names:
             result[f'{SLOTS}[{index}].values.{name}'] = path(name,index)
             result[f'["{SLOTS}"][{index}]["values"]["{name}"]'] = path(name,index)
+    return result
+
+
+def animated_flow_paths(scene):
+    """Find both the original managed paths and flat ID paths, including NLA and drivers."""
+    animation = scene.animation_data
+    if not animation:
+        return set()
+    mapping = aliases()
+    result = {mapping.get(f.data_path, f.data_path) for f in animation.drivers}
+    pending = [animation]
+    pending.extend(strip for track in animation.nla_tracks for strip in track.strips)
+    while pending:
+        binding = pending.pop()
+        pending.extend(getattr(binding, "strips", ()))
+        if binding.action:
+            for curve in action_fcurves(binding.action, slot=getattr(binding, "action_slot", None)):
+                result.add(mapping.get(curve.data_path, curve.data_path))
     return result
 
 

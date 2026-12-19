@@ -89,10 +89,17 @@ def effective_snapshot(scene):
     """Portable/save values reflect active scalars and the applied global modes."""
     from .sky import controller_for, root_for
     from .sky_modes import actual_structure
+    from .sky_schema import legacy_aurora_style, param_native
 
     result = snapshot(effective_values(scene))
     root = root_for(scene)
-    result.update(actual_structure(controller_for(root)) if root is not None else {
+    controller = controller_for(root) if root is not None else None
+    # Slots and portable presets capture the visible frame, not a link to another action.
+    if result["aurora_pattern"] == 4 or (
+        controller is not None and param_native(controller, "aurora_pattern") not in controller
+    ):
+        result.update(legacy_aurora_style(result["aurora_flow_enabled"]))
+    result.update(actual_structure(controller) if root is not None else {
         key: getattr(getattr(scene, VALUES), key) for key in CLOUD_STRUCTURE_KEYS})
     return result
 

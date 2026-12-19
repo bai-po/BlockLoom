@@ -23,7 +23,7 @@ class Removal:
     binding: object = None
 
 
-def _require_no_external_users(scene, root, proven, attached):
+def _require_no_external_users(scene, root, proven, attached, legacy):
     """Preserve external-use checks while allowing the exact library parent."""
     from .asset_collections import is_native_parent
 
@@ -33,7 +33,10 @@ def _require_no_external_users(scene, root, proven, attached):
         for user in users:
             if user in domain or user == scene and item not in references:
                 continue
-            if is_native_parent(scene, user, item):
+            if is_native_parent(scene, user, item) or (
+                user in legacy and isinstance(user, bpy.types.Collection)
+                and isinstance(item, bpy.types.Object) and user.objects.get(item.name) == item
+            ):
                 continue
             raise ValueError("其它数据或场景显式引用仍使用该资产，未删除")
 
@@ -41,22 +44,25 @@ def _require_no_external_users(scene, root, proven, attached):
 def plan(scene,root):
     from . import assets
     from .asset_collections import is_library_group
+    from .asset_light_links import legacy_exclusions
 
     assets._require_members(root)
     proven = set(owned_ids(root))
     objects = {root,*(item for item in proven if isinstance(item,bpy.types.Object))}
     collections = {item for item in proven if isinstance(item,bpy.types.Collection)}
     require_owned(root,(*objects,*collections))
-    if any(
-        any(collection not in collections and not is_library_group(scene, collection) for collection in obj.users_collection)
-        for obj in objects
-    ):
+    linked = {group for obj in objects for group in obj.users_collection}
+    legacy = legacy_exclusions(scene, linked | collections)
+    if any(group not in collections and group not in legacy and not is_library_group(scene, group)
+           for group in linked):
         raise ValueError("资产对象被用户合集共享，未移除")
     for collection in collections:
+        if collection in legacy:
+            continue
         if any(obj not in objects for obj in collection.objects) or any(child not in collections for child in collection.children):
             raise ValueError("资产合集中含未知用户数据，未移除")
     attached = {item for owner in proven for name in ("node_tree","shape_keys") if (item := getattr(owner,name,None)) is not None}
-    _require_no_external_users(scene, root, proven, attached)
+    _require_no_external_users(scene, root, proven, attached, legacy)
     binding = None
     host = root.get("oxal_inventory_host")
     if host is not None:

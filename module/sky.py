@@ -5,7 +5,7 @@ from typing import cast
 import bpy
 from bpy.types import Scene
 
-from ..business.sky import sky_state
+from ..business.sky import sky_refresh, sky_state
 from ..business.sky.sky import SkyTool, input_activation_required
 from ..core.commands import CommandEndpoint
 from ..core.runtime import ensure_mutation_allowed
@@ -56,6 +56,18 @@ def needs_activation(scene):
     return input_activation_required(scene)
 
 
+def runtime_request(scene, intent):
+    from ..business.sky.sky_runtime import request
+
+    return request(scene, intent)
+
+
+def playback_request(scene, action):
+    from ..business.sky.sky_motion import request
+
+    return request(scene, action)
+
+
 def mode_request(scene, intent):
     """Read-only preflight for a submission Operator's confirmation dialog."""
     from ..business.sky.sky_modes import request
@@ -94,7 +106,9 @@ def register():
         for item in (endpoint, commands):
             item.register()
             registered.append(item)
+        sky_refresh.register()
     except Exception:
+        sky_refresh.unregister()
         for item in reversed(registered):
             item.unregister()
         sky_state.unregister()
@@ -103,6 +117,7 @@ def register():
 
 def unregister():
     try:
+        sky_refresh.unregister()
         commands.unregister()
         endpoint.unregister()
     finally:

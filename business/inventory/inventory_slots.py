@@ -1,5 +1,6 @@
 """Precise, read-only inventory target resolution and native asset attachments."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -14,6 +15,8 @@ from .inventory_native import control_path
 HOST = "oxal_inventory_host"
 SLOT = "oxal_inventory_slot"
 RIG = "oxal_inventory_binding_rig"
+ACTIVE = "oxal_inventory_binding_active"
+ANCHOR = "OXAL · 原生物品栏绑定"
 
 
 def quantity_path(slot):
@@ -111,6 +114,7 @@ class BindingChange:
     old_bound: Any
     previous: tuple
     old_offhand: Any = None
+    retire: Callable[[], None] | None = None
 
     def rollback(self):
         self.rig[self.quantity] = self.old_quantity
@@ -120,15 +124,25 @@ class BindingChange:
         self.rig.update_tag()
 
     def finalize(self):
-        # The displaced source remains an independently owned, editable asset.
-        # Only its exact inventory relationship is retired after publication.
-        for root in self.previous:
-            root["oxal_inventory_binding_active"] = False
-            if root.get(HOST) is not None:
-                del root[HOST]
-            if SLOT in root:
-                del root[SLOT]
-            root.update_tag()
+        """Release the old binding while the import still owns rollback."""
+        if self.retire is not None:
+            self.retire()
+            self.retire = None
+
+
+def visibility_driver(target, source_root, gui):
+    """The exact generated channels, shared by binding and retirement."""
+    variables = [("count", target.rig, quantity_path(target.slot)), ("active", source_root, '["' + ACTIVE + '"]')]
+    expression = "not active or count<=0"
+    if target.slot == "OFFHAND":
+        variables.append(("offhand", target.rig, '["副手开关"]'))
+        expression += " or not offhand"
+    if not gui:
+        if target.slot != "OFFHAND":
+            variables.append(("slot", target.rig, '["oxal_inventory_selected_slot"]'))
+        variables.append(("enabled", target.rig, control_path(target.rig, "oxal_inventory_hands_enabled")))
+        expression += " or not enabled" + (" or slot!=" + target.slot if target.slot != "OFFHAND" else "")
+    return expression, variables
 
 
 def bind_source(transaction, source_root, snapshot, quantity=1, replace=False, gui_representation=None, held_representation=None):
@@ -141,22 +155,29 @@ def bind_source(transaction, source_root, snapshot, quantity=1, replace=False, g
         raise ValueError("只可绑定本次创建且归属明确的资产")
     if gui_representation is None or gui_representation not in transaction.ids:
         raise ValueError("格子物品缺少本次创建的GUI表示")
-    previous = tuple(obj for obj in cast(Any, bpy.context.scene).objects if obj.get(ASSET_ID) == "oxal.library" and obj.get(HOST) == target.root and obj.get(SLOT) == target.slot and obj != source_root)
-    if previous and not replace:
+    scene = cast(Any, bpy.context.scene)
+    previous = tuple(obj for obj in scene.objects if obj != source_root and obj.get(ASSET_ID) == "oxal.library"
+                     and (obj.get(HOST) == target.root or obj.get(RIG) == target.rig)
+                     and str(obj.get(SLOT)) == target.slot)
+    if previous and replace is not True:
         raise ValueError("目标格子已被占用，请明确选择替换")
-    for old in previous:
-        require_owned(old, (old,))
     if "oxal_inventory_bound_" + target.slot not in target.rig:
         raise ValueError("旧版物品栏尚未准备格子绑定，请先显式修复实例")
     qname = quantity_path(target.slot)[2:-2]
     bname = "oxal_inventory_bound_" + target.slot
+    if len(previous) > 1 or bool(previous) != bool(target.rig[bname]):
+        raise ValueError("格子占用记录与实际资产不一致，未替换")
     change = BindingChange(target.rig, qname, target.rig[qname], bname, target.rig[bname], previous)
+    if previous:
+        from .inventory_detach import prepare_detach
+
+        change.retire = prepare_detach(transaction, scene, previous[0], target)
     if target.slot == "OFFHAND":
         change.old_offhand = target.rig["副手开关"]
     transaction.on_rollback(change.rollback)
     source_root[HOST], source_root[SLOT], source_root[RIG] = target.root, target.slot, target.rig
     source_root["oxal_inventory_binding_schema"] = 1
-    source_root["oxal_inventory_binding_active"] = True
+    source_root[ACTIVE] = True
     source_root["oxal_inventory_gui"] = gui_representation
     if held_representation:
         source_root["oxal_inventory_held"] = held_representation
@@ -167,7 +188,7 @@ def bind_source(transaction, source_root, snapshot, quantity=1, replace=False, g
         frame.parent = source_root
         frame.matrix_parent_inverse = Matrix.Identity(4)
         constraint = frame.constraints.new("COPY_TRANSFORMS")
-        constraint.name = "OXAL · 原生物品栏绑定"
+        constraint.name = ANCHOR
         constraint.target, constraint.subtarget = target.rig, bone
         constraint.owner_space = constraint.target_space = "WORLD"
         original = pivot.matrix_basis.copy()
@@ -181,15 +202,8 @@ def bind_source(transaction, source_root, snapshot, quantity=1, replace=False, g
             from .inventory_projection import held_matrix
             pivot.matrix_basis = held_matrix(source_root,pivot,original,target)
         meshes = tuple(obj for obj in (pivot, *pivot.children_recursive) if obj.type == "MESH")
+        expression, variables = visibility_driver(target, source_root, gui)
         for obj in meshes:
-            variables = [("count", target.rig, quantity_path(target.slot)), ("active", source_root, '["oxal_inventory_binding_active"]')]
-            expression = "not active or count<=0"
-            if target.slot == "OFFHAND":
-                variables.append(("offhand", target.rig, '["副手开关"]'))
-                expression += " or not offhand"
-            if not gui:
-                variables += [("slot", target.rig, '["oxal_inventory_selected_slot"]'), ("enabled", target.rig, control_path(target.rig,"oxal_inventory_hands_enabled"))]
-                expression += " or not enabled" + (" or slot!=" + target.slot if target.slot != "OFFHAND" else "")
             for path in ("hide_viewport", "hide_render"):
                 _driver(obj, path, expression, variables)
     anchor(gui_representation, target.gui_bone, True)

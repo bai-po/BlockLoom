@@ -127,7 +127,17 @@ def _light(tx, col, root, identifier):
             variable = "v"+str(len(variables))
             variables.append((variable, channel))
             predicates.append(f"(floor({variable}+.5)=={values.index(str(value))})")
-        terms.append((str(state["level"])+("*"+"*".join(predicates) if predicates else ""), variables))
+        emission = str(state["level"])
+        if short.endswith("copper_bulb") and (family := asset_states.copper_families().get(identifier)):
+            # Each bulb has one nonzero (lit) state. Follow the same rounded
+            # rail as compile_copper, which installs this property before rigging.
+            wax = "waxed_" if short.startswith("waxed_") else ""
+            levels = (profiles()[wax + name.split(":")[-1]]["max"] for name in family)
+            emission = "(" + "+".join(
+                f"{level}*(floor(stage+.5)=={index})" for index, level in enumerate(levels)
+            ) + ")"
+            variables.append(("stage", "氧化程度"))
+        terms.append(("*".join([emission, *predicates]), variables))
     _native_sum(root, "原版发光等级", terms)
     maximum = max(profile["max"], 1)
     lit = short not in {"brewing_stand","end_rod"}
@@ -166,6 +176,11 @@ def _light(tx, col, root, identifier):
         data.use_shadow = False
         expression = f"enabled*max(power,0)*(level/{maximum})**2"
         variables = [("enabled","light_enabled"),("power","oxal_mc_studio_light_power"),("level","原版发光等级")]
+        # Preserve point_light's strength multiplier when replacing its energy
+        # driver. Pre-existing strength controls already drive authored effects.
+        if not keep_strength and short != "end_rod" and "effect_strength" in root:
+            expression += "*max(strength,0)"
+            variables.append(("strength", "effect_strength"))
         if short in {"sculk_sensor", "calibrated_sculk_sensor"}:
             channel, values = _state(root, identifier, "sculk_sensor_phase")
             if channel and "active" in values:
@@ -649,7 +664,7 @@ def _sunflower(tx,col,root):
         # card away from the upper cross stem's immutable geometry.
         mesh = obj.data
         all_faces = list(mesh.polygons)
-        def subset(polygons,name,mesh=mesh):
+        def subset(polygons,name,mesh=mesh,source_part=obj):
             indices = sorted({index for face in polygons for index in face.vertices})
             lookup = {old:new for new,old in enumerate(indices)}
             first = mesh.uv_layers.get("UVMap") or mesh.uv_layers.active
@@ -666,6 +681,13 @@ def _sunflower(tx,col,root):
                         target.data[new_loop].uv = layer.data[old_loop].uv
                 target.active_render = layer.active_render
             data.uv_layers.active_index = mesh.uv_layers.active_index
+            result["oxal_mc_studio_structure_part"] = "upper"
+            if "oxal_mc_studio_native_state" in source_part:
+                from . import asset_rigs
+
+                for key in ("oxal_mc_studio_native_state", "oxal_mc_studio_state_recipe"):
+                    result[key] = source_part[key]
+                asset_rigs.install_drivers(result, asset_rigs.driver_records(source_part))
             return result
         head = subset([face for face in all_faces if face.index in head_faces],"向日葵 · 花盘")
         col.objects.link(head)

@@ -1,4 +1,4 @@
-"""Product information in native preferences; no scene or business state."""
+"""Native preferences and the shared BlockLoom branding preview."""
 
 import logging
 from pathlib import Path
@@ -12,10 +12,18 @@ from bpy.types import AddonPreferences, UILayout
 from ..util.identity import DISPLAY_VERSION, PRODUCT_NAME
 
 WEBSITE = "https://oxal.baipo.fun/"
-_LOGO = Path(__file__).resolve().parents[1] / "asset/brand/oxal-symbol.webp"
+_LOGO = Path(__file__).resolve().parents[1] / "asset/brand/oxal-symbol.png"
 _previews = None
 _registered = False
 logger = logging.getLogger(__name__)
+
+
+def draw_logo(layout: UILayout, scale: float) -> None:
+    logo = _previews.get("logo") if _previews is not None else None
+    if logo is not None and logo.icon_id:
+        layout.template_icon(icon_value=logo.icon_id, scale=scale)
+    else:
+        layout.label(text="", icon="ASSET_MANAGER")
 
 
 def _redraw_workbench(_preferences, context):
@@ -38,11 +46,8 @@ class OXALMCSTUDIO_AP_preferences(AddonPreferences):
     def draw(self, _context):
         layout = cast(UILayout, self.layout)
         header = layout.row()
-        logo = _previews.get("logo") if _previews is not None else None
-        if logo is not None and logo.icon_id:
-            header.template_icon(icon_value=logo.icon_id, scale=4.0)
-        else:
-            header.label(text="", icon="ASSET_MANAGER")
+        header.alignment = "LEFT"
+        draw_logo(header, scale=4.0)
         title = header.column(align=True)
         title.label(text=PRODUCT_NAME, translate=False)
         title.label(text=f"版本：{DISPLAY_VERSION}", translate=False)
@@ -78,7 +83,7 @@ def register():
             _previews.load("logo", str(_LOGO), "IMAGE")
         except (OSError, RuntimeError) as error:
             # Product information remains usable if an optional UI image is absent.
-            logger.warning("OXAL preference logo unavailable; using a native icon: %s", error)
+            logger.warning("OXAL logo unavailable; using a native icon: %s", error)
             if _previews is not None:
                 bpy.utils.previews.remove(_previews)
                 _previews = None

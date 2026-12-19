@@ -69,6 +69,7 @@ Bus 不设置传输/执行 gate、被动回调隔离或主机生成器禁令；�
 - 开发、解释或审查 Bus/Topic/消息回调/生命周期/Blender Undo 接线时，使用 `.agents/skills/oxal-bus/SKILL.md`（`$oxal-bus`）。这是 Bus 规范的唯一维护入口；其它规范引用它，不重复定义。
 
 - 新增、修改或审查资源导入时使用 `.agents/skills/oxal-resource-import/SKILL.md`（`$oxal-resource-import`）。这是资源规范的唯一维护入口；详细规则在其 `references/standard.md`，工具骨架在其 `assets/tool.py.example`。Bus 相关约定由它引用 `$oxal-bus`，不重复维护。
+- 设计、修改或审查 Blender N 侧栏的面板、折叠分组、控件和宽度适配时，使用 [BlockLoom 侧边栏 UI 布局](.agents/skills/blockloom-ui-layout/SKILL.md)。
 - 设计、修改或验收人模及生物控制器排版时，使用 [BlockLoom 控制器排版](.agents/skills/blockloom-controller-layout/SKILL.md)。
 - 制作、修订或验收四足生物绑定与通用动作兼容性时，使用 [BlockLoom 四足生物规范](.agents/skills/blockloom-quadruped-rig/SKILL.md)。
 - 开发或验收物品栏的格子绑定、图标、第一人称手持与普通视口表现时，使用 [BlockLoom 物品栏基础规范](.agents/skills/blockloom-inventory/SKILL.md)。
@@ -99,7 +100,7 @@ Bus 不设置传输/执行 gate、被动回调隔离或主机生成器禁令；�
 
 # 本地开发与已授权范围
 
-- 当前源码及规范维护目录为 `D:\codex\OXAL\TEST`；热加载前核对实际模块路径。
+- 当前源码及规范维护目录为 `D:\codex\OXAL\插件开发\TEST`；热加载前核对实际模块路径。
 - 产品名 BlockLoom（沿用 OXAL 图标），沿 Beta 序列递增修订号；当前交付 `BlockLoom_V0.1.44-Beta_A99.zip`。清单、`bl_info`、侧栏显示、项目版本和包名保持一致；支持 Blender 4.5、5.0、5.1、5.2、5.3。
 - 用户要求“插件”页条目右上角使用原生卸载按钮；交付采用带 bl_info 的用户插件安装包，保留现代模块/Bus/资源架构，不添加自定义卸载菜单或改写 Blender 面板。开发源保留扩展清单，交付用户插件 ZIP 不含扩展清单，避免安装器将其路由为扩展。
 - 已授权重构资产库全部功能和特殊物品，保留原模型、骨骼命名/层级/控制形式及原有动画特效，不复制旧业务代码。

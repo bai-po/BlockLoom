@@ -4,7 +4,7 @@
   "source_sha256": "eac813d9003cc65fcd6e2f3e1fc7b497fbfdf06164db7bf0963607fb04ba8f51",
   "derived": {
     "path": "oxal_inventory_standalone.blend",
-    "sha256": "e1428814b3ad68dcd7e186c4f3e66c9c9d5df3a159ab44af20921a6a1dedfe4b"
+    "sha256": "4af5e8ad6e2a61603739291610947d416844b9c4dfe1e75bf3e94efdc94f8a63"
   },
   "cleanup": {
     "unused_variables": 0,
@@ -7968,7 +7968,7 @@
     "source_sha256": "eb07c832bff8ac7830cdae5b759c804018b313277c357b6787902524bb0fff95",
     "derived": {
       "path": "oxal_inventory_hands.blend",
-      "sha256": "6d756183e097db61372edcbb070a942a375fb5f40f46808d3e952f7a639d4d79"
+      "sha256": "9fa6f444f15e2140cfde69dbcf3a721b95994486e07a9e59953ed3da76ee6bd9"
     }
   },
   "localization": {

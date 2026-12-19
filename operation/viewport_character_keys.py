@@ -11,6 +11,7 @@ from ..business.human import viewport_character_state as state
 from ..business.human import viewport_pose as pose
 from ..core.runtime import mutation_allowed
 from ..module import human
+from . import viewport_hand
 
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import OperatorReturnItems
@@ -145,8 +146,9 @@ class OXALMCSTUDIO_OT_pose_record_shortcut(Operator):
         return (
             context.mode == "POSE" and context.area and context.area.type == "VIEW_3D"
             and context.region and context.region.type == "WINDOW"
-            and not context.scene.tool_settings.use_keyframe_insert_auto
-            and len(context.objects_in_mode or ()) == 1 and state.auto(context.active_object)
+            and len(context.objects_in_mode or ()) == 1
+            and ((not context.scene.tool_settings.use_keyframe_insert_auto and state.auto(context.active_object))
+                 or viewport_hand.can_drag(context))
             and mutation_allowed()
         )
 
@@ -154,13 +156,19 @@ class OXALMCSTUDIO_OT_pose_record_shortcut(Operator):
         transform = next((op for op, (key, _, _) in _NATIVE.items() if key == event.type), None)
         if transform is None:
             return {"PASS_THROUGH"}
+        hand = transform == "MOVE" and viewport_hand.can_drag(context)
+        if not hand and (context.scene.tool_settings.use_keyframe_insert_auto or not state.auto(context.active_object)):
+            return {"PASS_THROUGH"}
         opts = _native_binding(context, event.type, _NATIVE[transform][1])
         bones = context.selected_pose_bones or ()
         rig = context.active_object
         if opts is None or not bones or not pose.character_of(context.scene, rig):
             return {"PASS_THROUGH"}
         try:
-            status = invoke_recorded(context, rig, bones, transform, opts)
+            if hand:
+                status = viewport_hand.start_drag()
+            else:
+                status = invoke_recorded(context, rig, bones, transform, opts)
         except (ValueError, RuntimeError) as exc:
             self.report({"WARNING"}, str(exc))
             return {"CANCELLED"}
@@ -172,7 +180,8 @@ _keys = []
 
 
 def register():
-    for cls in (OXALMCSTUDIO_OT_pose_record_confirm, OXALMCSTUDIO_OT_pose_record_shortcut):
+    for cls in (viewport_hand.OXALMCSTUDIO_OT_hand_move, OXALMCSTUDIO_OT_pose_record_confirm,
+                OXALMCSTUDIO_OT_pose_record_shortcut):
         bpy.utils.register_class(cls)
         _registered.append(cls)
     for _, native, macro in _NATIVE.values():

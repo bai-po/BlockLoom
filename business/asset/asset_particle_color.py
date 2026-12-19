@@ -3,11 +3,12 @@
 import bpy
 
 from ...util.animation import action_fcurves
-from ...util.ownership import owns
+from ...util.ownership import owns, require_no_external_users, require_owned
 
 SOURCE_COLLECTION = "blockloom_particle_sources"
 COLOR_GROUP = "blockloom_particle_color"
 COLOR_NAME = "粒子颜色"
+HEART = "oxal:v14_heart"
 
 _COLOR_INPUTS = {
     "BSDF_PRINCIPLED": ("Base Color", "Emission Color"),
@@ -87,6 +88,110 @@ def source_collection(root):
     return collection if isinstance(collection, bpy.types.Collection) and owns(root, collection) else None
 
 
+def _outline_material(obj):
+    # The native heart has a solid body and a second, inverted solidify shell.
+    # Neither translated names nor the colour of the material identify a shell.
+    if obj.type != "MESH" or len(obj.material_slots) != 2:
+        return None
+    solids = [mod for mod in obj.modifiers if mod.type == "SOLIDIFY"]
+    if (len(solids) != 2 or solids[0].use_flip_normals or solids[0].material_offset != 0
+            or not solids[1].use_flip_normals or solids[1].material_offset != 1):
+        return None
+    material = obj.material_slots[1].material
+    if (material and material != obj.material_slots[0].material and material.use_backface_culling
+            and material.node_tree and material.use_nodes):
+        return material
+    return None
+
+
+def needs_outline_repair(collection):
+    """Read only the selected heart's published prototype, never the whole scene."""
+    if collection is None or len(collection.children) != 1:
+        return False
+    objects = collection.children[0].objects
+    material = _outline_material(objects[0]) if len(objects) == 1 else None
+    if material is None:
+        return False
+    tree = material.node_tree
+    output = tree.get_output_node("CYCLES")
+    return output is not None and output.target == "ALL"
+
+
+def _add_cycles_outline(material):
+    tree = material.node_tree
+    output = tree.get_output_node("EEVEE")
+    if (output is None or output.target != "ALL" or output.mute
+            or sum(n.type == "OUTPUT_MATERIAL" for n in tree.nodes) != 1
+            or any(port.is_linked for port in output.inputs if port.name != "Surface")):
+        raise ValueError("爱心描边已有自定义输出，已保留原材质")
+    links = output.inputs["Surface"].links
+    if (not links or links[0].is_muted or not links[0].is_valid
+            or links[0].from_node.type != "BSDF_PRINCIPLED" or links[0].from_node.mute):
+        raise ValueError("爱心描边着色器已更改，已保留原材质")
+    original = links[0].from_socket
+    active = tree.nodes.active
+    created = []
+
+    def add(kind, label, x, y):
+        node = tree.nodes.new(kind)
+        created.append(node)
+        node.label = label
+        node.select = False
+        node.location = (output.location_absolute.x + x, output.location_absolute.y + y)
+        return node
+
+    try:
+        # Cycles ignores Eevee's backface culling. Simply hiding the near side
+        # still lets the luminous inside bounce white light onto the red heart.
+        rays = add("ShaderNodeLightPath", "镜头射线", -680, 960)
+        geometry = add("ShaderNodeNewGeometry", "描边朝向", -680, 500)
+        visible = add("ShaderNodeMath", "镜头可见的正面", -440, 680)
+        visible.operation = "GREATER_THAN"
+        clear = add("ShaderNodeBsdfTransparent", "背面及间接光透过", -440, 420)
+        mix = add("ShaderNodeMixShader", "爱心描边", -210, 620)
+        cycles = add("ShaderNodeOutputMaterial", "Cycles · 爱心描边", 0, 620)
+        cycles.target = "CYCLES"
+        tree.links.new(rays.outputs["Is Camera Ray"], visible.inputs[0])
+        tree.links.new(geometry.outputs["Backfacing"], visible.inputs[1])
+        tree.links.new(visible.outputs[0], mix.inputs[0])
+        tree.links.new(clear.outputs[0], mix.inputs[1])
+        tree.links.new(original, mix.inputs[2])
+        tree.links.new(mix.outputs[0], cycles.inputs["Surface"])
+        if tree.get_output_node("EEVEE") != output or tree.get_output_node("CYCLES") != cycles:
+            raise ValueError("爱心描边输出未正确区分渲染引擎")
+    except Exception:
+        for node in reversed(created):
+            tree.nodes.remove(node)
+        output.is_active_output = True
+        raise
+    finally:
+        tree.nodes.active = active
+
+
+def repair_outline(scene, root):
+    """Upgrade only this emitter's private shell, preserving animation and tint."""
+    from .assets import IDENTIFIER, members
+
+    collection = source_collection(root)
+    if root.get(IDENTIFIER) != HEART or collection is None or not needs_outline_repair(collection):
+        raise ValueError("请选择需要修复 Cycles 描边的旧版爱心粒子")
+    group = collection.children[0]
+    obj = group.objects[0]
+    material = _outline_material(obj)
+    emitters = [(member, ps.settings) for member in members(root) for ps in member.particle_systems]
+    mesh = obj.data
+    if (material is None or not isinstance(mesh, bpy.types.Mesh) or len(emitters) != 1
+            or emitters[0][1].render_type != "COLLECTION" or emitters[0][1].instance_collection != group
+            or group.children):
+        raise ValueError("爱心粒子源已更改，未修改材质")
+    emitter, settings = emitters[0]
+    checked = (settings, group, obj, mesh, material)
+    require_owned(root, (emitter, *checked))
+    require_no_external_users(scene, root, checked)
+    _add_cycles_outline(material)
+    return {"message": "已修复当前爱心粒子的 Cycles 描边"}
+
+
 def _add_tint(tree, sockets, group):
     control = tree.nodes.new("ShaderNodeGroup")
     control.name = control.label = COLOR_NAME
@@ -148,7 +253,7 @@ def prepare(transaction, destination, root):
         raise ValueError("粒子源含非本次导入的数据，未接管原型")
     _publish_sources(transaction, destination, root, objects - grouped_objects, groups)
 
-    from .assets import _private_material
+    from .assets import IDENTIFIER, _private_material
 
     # Snapshot slot bindings before changing any mesh that other prototypes use.
     slots = [(obj, slot, slot.material) for obj in prototypes for slot in obj.material_slots if slot.material is not None]
@@ -171,3 +276,8 @@ def prepare(transaction, destination, root):
         if slot.link == "DATA" and (obj.data not in owned or obj.data.users != 1):
             slot.link = "OBJECT"
         slot.material = replacements[material]
+    if root.get(IDENTIFIER) == HEART:
+        shell = _outline_material(next(iter(prototypes))) if len(prototypes) == 1 else None
+        if shell is None or shell not in replacements.values():
+            raise ValueError("爱心粒子缺少独立的描边材质")
+        _add_cycles_outline(shell)

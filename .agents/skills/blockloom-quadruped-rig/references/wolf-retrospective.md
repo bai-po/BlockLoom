@@ -1,6 +1,6 @@
 # 原版狼制作复盘
 
-本复盘按当时已提出的要求判断，区分明确越界、实现缺陷、验收不足和后加需求。它服务于[四足生物规范](../SKILL.md)，不是狼工程的完整验收证明。编写、修订和内容审阅遵守 [GPT-6 Astra 指定模型规则](../../blockloom-subagent-routing/SKILL.md#复盘与规范的指定模型)。
+本复盘按当时已提出的要求判断，区分明确越界、实现缺陷、验收不足和后加需求。它服务于[四足生物规范](../SKILL.md)，不是狼工程的完整验收证明。编写、修订和内容审阅遵守 [复盘与规范的指定模型规则](../../blockloom-subagent-routing/SKILL.md#复盘与规范的指定模型)。
 
 ## 证据与时间边界
 
@@ -77,7 +77,7 @@
 
 - **D：本轮原始聊天。** Codex 会话 `01a22c47-0dbb-7d43-a19f-6e6cfded2d8c`，标题“制作其他四足生物及幼年体”。本次通过会话工具分页读取用户纠正与助手陈述，未把协调者概述或子代理完成说明当作独立验收。
 - **E：用户标注。** [巨大头框与整体风格截图](C:/Users/qqq12/AppData/Local/Temp/codex-clipboard-019b53cb-e3a0-4a56-aff5-aa5111c754e1.png)、[眼睑距离与嘴形控件截图](C:/Users/qqq12/AppData/Local/Temp/codex-clipboard-02405b55-aa23-4ded-9d8c-bc97b33db152.png)、[额头横条截图](C:/Users/qqq12/AppData/Local/Temp/codex-clipboard-e0ae2834-b7ed-4ee5-9dfb-baec6c2bc5df.png)。本次实际查看三图及后续候选实拍；三图证明对应旧候选的问题，不能直接作为后来修订仍失败的证据。
-- **F：工程、脚本与日志。** 位于 [本轮实验目录](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/)。复盘实际读取生成链、眼部、躯干、腿部及下盘审计证据，并在独立 Blender 4.5.14、两线程后台打开[成年牛气候与躯干整合实验](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/adult_cow_climate_torso_integrated_test.blend)，执行[气候脚本](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_climate_switch_test.py)的 `--verify --torso` 分支。未保存工程、未操作用户当前工程。重跑结果保留于 D 的工具记录，不另外生成报告。
+- **F：工程、脚本与日志。** 位于 [本轮实验目录](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/)。复盘实际读取生成链、眼部、躯干、腿部及下盘审计证据，并在独立 Blender 4.5.14、两线程后台打开[成年牛气候与躯干整合实验](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/adult_cow_climate_torso_integrated_test.blend)，执行[气候脚本](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_climate_switch_test.py)的 `--verify --torso` 分支。未保存工程、未操作用户当前工程。重跑结果保留于 D 的工具记录，不另外生成报告。
 
 本节首轮记录中的“当前”只指当时检查的 `adult_cow_climate_torso_integrated_test.blend`，不指后来候选。下表与紧随其后的量化段落保留该阶段结论；同日后续状态以“后续候选与追加复盘”小节为准。临时截图和 `.dev` 路径是本机历史证据，可能随后续清理失效，不是正式资源或其他贡献者执行规范的依赖。此次文档补充不重新运行 Blender、不修改模型。
 
@@ -85,51 +85,51 @@
 
 | 问题 | 本轮事实与判断 | 截止复盘的状态与边界 |
 | --- | --- | --- |
-| 先做自制骨架，后查原生参考 | 初版用自制圆环脚控，缺少参考的下盘及空间关系；脚目标超出可达范围时脚腕脱离小腿末端；胸胯旋转带头或腿，却未带身体网格。D 中随后承认应重建。 | 重建版已有脚腕贴合、脚控旋转、膝向响应及胸胯变形的局部验证，见[眼部整合兼结构检查日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_eye_merge_worker_test/verify_cow_eye_test.log)。这些不能证明三档腿或所有极限姿态合格。 |
+| 先做自制骨架，后查原生参考 | 初版用自制圆环脚控，缺少参考的下盘及空间关系；脚目标超出可达范围时脚腕脱离小腿末端；胸胯旋转带头或腿，却未带身体网格。D 中随后承认应重建。 | 重建版已有脚腕贴合、脚控旋转、膝向响应及胸胯变形的局部验证，见[眼部整合兼结构检查日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_eye_merge_worker_test/verify_cow_eye_test.log)。这些不能证明三档腿或所有极限姿态合格。 |
 | 物种适配变成风格漂移 | 起初直接沿用部分狼控形；用户要求按牛调整后，又自创巨大直角头框、整圈蹄框和另一套面控。E 的第一图可见此偏差。 | 后续恢复参考面控形式、分离蹄部角标，并按牛尺寸调整。统一操作和视觉语言不等于复制狼的尺寸、关节和物种专属功能；骨链不变也不能代替视觉验收。 |
-| 巨大头框、眼睑远离眼睛 | 头框占据脸前；上眼睑控件到角上方，下眼睑到鼻口附近。先用数值间距或不重叠检查，未在交付前排除直观错误。 | [头部支点修订实拍](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_eye_merge_worker_test/pivot_head_style_viewport_test/cow_front_test.png)显示已改为支点平面的圆角头控、眼睑回到眼区附近。该修订沿生成链进入成年整合实验，但全部变体、极限视线、点选和遮挡仍需最终联合验收。 |
-| 把头控挪到嘴下，再挪到额头 | 把狼截图中露出的局部控形误认成完整设计，混淆控形显示位置与真实头骨支点，接连凭感觉移动。 | D 后续核查表明牛实际头骨支点原本就在头颈连接处，主要错误是额外偏移的显示控形；不能倒述成后来才把错误头骨搬回脖子。[支点修订脚本](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_eye_merge_worker_test/revise_pivot_head_test.py)按现有支点平面和牛截面适配参考控形。 |
+| 巨大头框、眼睑远离眼睛 | 头框占据脸前；上眼睑控件到角上方，下眼睑到鼻口附近。先用数值间距或不重叠检查，未在交付前排除直观错误。 | [头部支点修订实拍](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_eye_merge_worker_test/pivot_head_style_viewport_test/cow_front_test.png)显示已改为支点平面的圆角头控、眼睑回到眼区附近。该修订沿生成链进入成年整合实验，但全部变体、极限视线、点选和遮挡仍需最终联合验收。 |
+| 把头控挪到嘴下，再挪到额头 | 把狼截图中露出的局部控形误认成完整设计，混淆控形显示位置与真实头骨支点，接连凭感觉移动。 | D 后续核查表明牛实际头骨支点原本就在头颈连接处，主要错误是额外偏移的显示控形；不能倒述成后来才把错误头骨搬回脖子。[支点修订脚本](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_eye_merge_worker_test/revise_pivot_head_test.py)按现有支点平面和牛截面适配参考控形。 |
 | 未要求嘴，却出现嘴形控件 | 用户明确说没有要求做嘴，青色 U 形头控造成嘴控暗示。 | 当前检查未发现嘴或下颌控制骨；不能夸大成已经新增嘴部绑定。保留原版口鼻外观，头控不暗示不存在的嘴部功能。 |
-| 成年与幼年眼区混淆 | 曾把成年眼上方灰色像素纳入活动眼区，混称原版四格眼；成年黑白双格方案不能直接缩小套给幼年单像素眼。 | 已纠正为成年每眼横向黑白两格、该幼年原版每眼单黑像素。成年眼部已合入主骨架；[幼年眼部候选](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/temperate_calf_eyes_test.blend)仍是独立实验，极限视线亚像素裁切及实际视觉未充分验收。对原图与模组的研究不等于已复刻模组效果。 |
+| 成年与幼年眼区混淆 | 曾把成年眼上方灰色像素纳入活动眼区，混称原版四格眼；成年黑白双格方案不能直接缩小套给幼年单像素眼。 | 已纠正为成年每眼横向黑白两格、该幼年原版每眼单黑像素。成年眼部已合入主骨架；[幼年眼部候选](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/temperate_calf_eyes_test.blend)仍是独立实验，极限视线亚像素裁切及实际视觉未充分验收。对原图与模组的研究不等于已复刻模组效果。 |
 | 漏变体控件，资源调查滞后 | 温带候选先行，缺气候变体控件。六张贴图齐全不能代替暖带大角、寒带毛层及角形的几何差异。 | 成年气候切换已进入整合实验，本次后台复验通过；幼年尚未完成同等整合。气候外观切换与年龄身份必须分开。 |
 | 未先明确独立幼年版本 | 用户再次强调幼年独立版本及现有资源规律。 | 已有独立幼年底模、身体与眼部实验，但不是完整幼年交付；没有证据说明曾正式实现成年/幼年切换开关，不把沟通遗漏夸大为已落地的错误功能。幼年使用自身几何、像素、骨架实例和资源身份。 |
-| 牛缺少公开躯干控制 | 谈动作复用前未发现狼的公开躯干及胸部父级关系在牛中缺失。内部骨数可不同，公开角色与动作语义缺失却是实质差异。 | 已补入成年整合实验。[躯干重开日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/torso_reopen_test.log)覆盖 G/R 带动前胸、头与前下盘，后部支撑独立；牛狼共享检查只有躯干角色六通道、七样本，不证明完整动作兼容。 |
+| 牛缺少公开躯干控制 | 谈动作复用前未发现狼的公开躯干及胸部父级关系在牛中缺失。内部骨数可不同，公开角色与动作语义缺失却是实质差异。 | 已补入成年整合实验。[躯干重开日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/torso_reopen_test.log)覆盖 G/R 带动前胸、头与前下盘，后部支撑独立；牛狼共享检查只有躯干角色六通道、七样本，不证明完整动作兼容。 |
 | 牛角只有随头，没有独立控制 | 用户后续明确追加“牛角需要有控制器”。 | 未完成。当前骨架无左右牛角控制骨，角随头运动不能当独立控制通过。此项按追加时间判断，不倒推为首版已明令遗漏。 |
-| 再用外移下盘代替局部最前 | 下盘控形外移到身体侧面，只证明露出可点；用户指出后，助手先回答点选与正常遮挡，未回应局部最前。 | 明确未修。[下盘审计日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/seat_placement_audit_test.log)及本次读取确认整架 `show_in_front=False`。不能用外移、全局最前或拆双骨架替代。属性查询未找到直接单骨设置，只支持当前没有可用实现证据，不证明所有方案都不可能。 |
+| 再用外移下盘代替局部最前 | 下盘控形外移到身体侧面，只证明露出可点；用户指出后，助手先回答点选与正常遮挡，未回应局部最前。 | 明确未修。[下盘审计日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/seat_placement_audit_test.log)及本次读取确认整架 `show_in_front=False`。不能用外移、全局最前或拆双骨架替代。属性查询未找到直接单骨设置，只支持当前没有可用实现证据，不证明所有方案都不可能。 |
 | 三档腿、穿插修复改变形状 | 初版及重建版在深蹲、抬脚中有真实自交；一些后续候选减少自交，却改变截面、轮廓或局部位置。 | 当前成年整合实验无三档腿控制。三档及圆弯候选属未采用或未整合实验，不能继承其通过字样；详见下文量化边界。 |
 | 在合格骨架前扩展共享动作 | 牛马旧原型先推进动作测试，随后发现根控与模型不同步、根位移与脚控单位不一、马胯部轴相反及腿链超距。 | 部分旧实验确有修正、同 Action 和支撑期测试，并非完全没有跨物种实验；但不能移植结论到重建牛，更不能称牛已直接兼容狼全部动作。完整契约、根运动、切档及失败行为仍未验收。 |
 | 全套范围与推进顺序 | 首只牛尚未合格便扩展原型，之后大量返工推翻早期结构。 | 主要产物仍是牛的候选和牛马旧动作实验。独立幼年、其它物种全套及正式接入未完成；样板存在不等于资产库接入或发布。 |
 
 ### 首轮验证内容不能超过具体工程和检查范围
 
-当前成年整合实验的生成链为 `adult_cow_pivot_head_face_style_test.blend` → `adult_cow_body_controls_test.blend` → `adult_cow_torso_control_test.blend` → `adult_cow_climate_torso_integrated_test.blend`。路径关系分别由[身体控形脚本](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/body_controls_test.py)、[躯干脚本](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/torso_control_test.py)和上述气候脚本确认。三档腿和 `round_preserved` 不在此链，不能拼接它们的结果形成整体验收。
+当前成年整合实验的生成链为 `adult_cow_pivot_head_face_style_test.blend` → `adult_cow_body_controls_test.blend` → `adult_cow_torso_control_test.blend` → `adult_cow_climate_torso_integrated_test.blend`。路径关系分别由[身体控形脚本](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/body_controls_test.py)、[躯干脚本](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/torso_control_test.py)和上述气候脚本确认。三档腿和 `round_preserved` 不在此链，不能拼接它们的结果形成整体验收。
 
 本次只读检查确认成年整合实验有一套主骨架、面控、躯干与气候滑轨，无外部库链接，当前可见模型网格无锁选；没有牛角独立控制或三档腿控制。气候复验成功退出并输出 `CLIMATE_SWITCH_REOPEN_OK`：三种头部外观各 768 次原图射线核对、288 次闭眼遮挡射线、七个寒带胸胯头组合姿态，以及九次保持所测 Action/NLA/slot 与姿态的切换。它证明对应后台检查通过，不代替鼠标可抓取性、所有隐藏变体的选择状态、完整组合操作或用户确认。
 
-[圆弯重开日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/round_reopen_test.log)记录 441 个姿态、1764 个腿样本，所用检测中的候选自交计数降为零；同时记录最大顶点移动约 0.362 Blender 单位、最大截面宽度变化约 0.0443。只能说该检测下自交减少，不能说只是微量修补且保持原轮廓。`round_preserved` 文件名、中立姿态不变、骨架不变和零自交都不能覆盖这些形变差异。
+[圆弯重开日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/round_reopen_test.log)记录 441 个姿态、1764 个腿样本，所用检测中的候选自交计数降为零；同时记录最大顶点移动约 0.362 Blender 单位、最大截面宽度变化约 0.0443。只能说该检测下自交减少，不能说只是微量修补且保持原轮廓。`round_preserved` 文件名、中立姿态不变、骨架不变和零自交都不能覆盖这些形变差异。
 
-下盘审计还显示牛与狼所测下盘均为 G、RZ 带动腿链，而 RX/RY 未产生相同腿链响应。这是要明确的操作语义，不能未经参考比较就单独判成牛的新缺陷，也与是否实现局部最前无关。[牛马过渡与转向指标](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/motion_worker_test/transition_turn_metrics_test.json)属于旧实验及其记录的母版和适配范围，不能作为当前成年牛整合工程的兼容证明。
+下盘审计还显示牛与狼所测下盘均为 G、RZ 带动腿链，而 RX/RY 未产生相同腿链响应。这是要明确的操作语义，不能未经参考比较就单独判成牛的新缺陷，也与是否实现局部最前无关。[牛马过渡与转向指标](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/motion_worker_test/transition_turn_metrics_test.json)属于旧实验及其记录的母版和适配范围，不能作为当前成年牛整合工程的兼容证明。
 
 ### 后续候选与追加复盘（同日，晚于上述首轮记录）
 
 本次追加只读核对已有脚本、日志和截图，不运行 Blender、不重新验收模型。下列修正覆盖旧表中已经过时的“当前未完成”，不抹掉当时确实缺失的历史，也不把局部进展升级为最终交付。
 
-**成年牛。** 后续候选为 [adult_cow_symmetric_upper_lid_test.blend](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/adult_cow_symmetric_upper_lid_test.blend)。[上眼睑脚本](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_upper_lid_occlusion_test.py)从 `adult_cow_seat_joint_center_test.blend` 生成该候选，对称调整左右上眼睑的显示偏移，并检查模型求值不变；不能将它描述成重做眼睛绑定或彻底解决所有视角遮挡。[该候选重开日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_upper_lid_occlusion_sym_reopen_test.log)记录 Blender 4.5.14、输入及复核哈希 `fbb7bc7b717d5b229b7a5c78a7ce731f76746b1e878d72524a9904c6ec5bc27d`、退出码 0，覆盖三气候原图、面控、闭眼射线、头胸躯干与六组气候牛角组合，以及九次临时 Action/NLA 身份检查。它同时明确写有 `GUI_PICK_DRAG_AND_VISUAL_REVIEW_PENDING`。
+**成年牛。** 后续候选为 [adult_cow_symmetric_upper_lid_test.blend](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/adult_cow_symmetric_upper_lid_test.blend)。[上眼睑脚本](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_upper_lid_occlusion_test.py)从 `adult_cow_seat_joint_center_test.blend` 生成该候选，对称调整左右上眼睑的显示偏移，并检查模型求值不变；不能将它描述成重做眼睛绑定或彻底解决所有视角遮挡。[该候选重开日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_upper_lid_occlusion_sym_reopen_test.log)记录 Blender 4.5.14、输入及复核哈希 `fbb7bc7b717d5b229b7a5c78a7ce731f76746b1e878d72524a9904c6ec5bc27d`、退出码 0，覆盖三气候原图、面控、闭眼射线、头胸躯干与六组气候牛角组合，以及九次临时 Action/NLA 身份检查。它同时明确写有 `GUI_PICK_DRAG_AND_VISUAL_REVIEW_PENDING`。
 
-- 左右牛角已独立控制，不能再写“当前没有角控”。[牛角重开日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/horn_reopen_test.log)记录三气候左右角分别 G/R、另一侧不动、随头与切气候保留通道；后续成年重开检查也覆盖牛角组合。
-- [寒带斜视实拍](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_symmetric_upper_lid_viewport_test/04_cold_match_original_oblique_test.png)可见贴近眼区的面控、左右角控和身体控形，证明该视角的显示状态，不能证明连续拖动、所有角度可抓取或完整闭眼组合已获用户认可。
-- 下盘已从外移候选回到腿根关节位置，保留正常模型遮挡。[关节中心重开日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/seat_joint_center_reopen_test.log)记录只改变四个下盘显示偏移，其余所测结构与数据一致；上眼睑脚本仍要求 `show_in_front=False`。位置修正与“指定单骨局部最前”是两个问题：后者在这份 Blender 4.5 候选中仍未实现，不能拿正常遮挡、外移露出或点选成功代替。
-- [较早的对称构建日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_upper_lid_occlusion_symmetric_build_test.log)曾在 `temperate_front` 的几何一致性断言处失败、退出码 1；后来有上述独立候选的成功重开记录。失败不应被抹去，也不能仅凭旧失败断言后来候选仍失败。
+- 左右牛角已独立控制，不能再写“当前没有角控”。[牛角重开日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/horn_reopen_test.log)记录三气候左右角分别 G/R、另一侧不动、随头与切气候保留通道；后续成年重开检查也覆盖牛角组合。
+- [寒带斜视实拍](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_symmetric_upper_lid_viewport_test/04_cold_match_original_oblique_test.png)可见贴近眼区的面控、左右角控和身体控形，证明该视角的显示状态，不能证明连续拖动、所有角度可抓取或完整闭眼组合已获用户认可。
+- 下盘已从外移候选回到腿根关节位置，保留正常模型遮挡。[关节中心重开日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/cow_leg_rebuild_worker_test/seat_joint_center_reopen_test.log)记录只改变四个下盘显示偏移，其余所测结构与数据一致；上眼睑脚本仍要求 `show_in_front=False`。位置修正与“指定单骨局部最前”是两个问题：后者在这份 Blender 4.5 候选中仍未实现，不能拿正常遮挡、外移露出或点选成功代替。
+- [较早的对称构建日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_upper_lid_occlusion_symmetric_build_test.log)曾在 `temperate_front` 的几何一致性断言处失败、退出码 1；后来有上述独立候选的成功重开记录。失败不应被抹去，也不能仅凭旧失败断言后来候选仍失败。
 
-**独立幼年牛。** 后续已有 [juvenile_cow_body_style_test.blend](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/juvenile_cow_body_style_test.blend)，不再只是早期 `temperate_calf_eyes_test.blend`。生成链为 `juvenile_cow_integrated_test.blend` → `juvenile_cow_public_torso_test.blend` → `juvenile_cow_climate_layout_test.blend` → `juvenile_cow_body_style_test.blend`，由[公开躯干脚本](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_public_torso_test.py)、[气候布局脚本](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_climate_layout_test.py)和[身体控形脚本](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_body_style_test.py)连接；这些是实验候选，不是年龄切换功能或正式幼年资源交付。
+**独立幼年牛。** 后续已有 [juvenile_cow_body_style_test.blend](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/juvenile_cow_body_style_test.blend)，不再只是早期 `temperate_calf_eyes_test.blend`。生成链为 `juvenile_cow_integrated_test.blend` → `juvenile_cow_public_torso_test.blend` → `juvenile_cow_climate_layout_test.blend` → `juvenile_cow_body_style_test.blend`，由[公开躯干脚本](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_public_torso_test.py)、[气候布局脚本](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_climate_layout_test.py)和[身体控形脚本](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_body_style_test.py)连接；这些是实验候选，不是年龄切换功能或正式幼年资源交付。
 
-- 该独立候选已有三气候、左右角、公开躯干和面控；滑轨及身体控形风格已局部修正。[样式重开日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_body_style_reopen_test.log)记录 64 骨、三气候刻线两侧及端点、轨道宽高约 0.1/0.2、侧边控形间隙约 0.02，并输出 `BODY_STYLE_REOPEN_OK`。脚本比较十二组气候/面部/腿部组合修改前后的矩阵、几何与脚底，差值为零；它证明控形调整保留所测动力学，不能证明动力学基线本来无缺陷。[未选中斜视实拍](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_body_style_viewport_test/03_oblique_unselected_test.png)也不能替代完整轨道行程、下盘可见性和鼠标操作验收。
-- 下蹲腿部尖角、身体与腿侧面共面及下盘可见性仍未解决。[下蹲低斜视实拍](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_crouch_flank_viewport_test/03_warm_left_low_oblique_test.png)可见腿部折角及侧面闪烁；[接触诊断日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_crouch_flank_contact_test.log)明确输入是这份 `body_style` 候选，哈希 `e29bb7866859eddc077b435d68d4fd6614a8399c0a428b164848ec733321b275`。诊断区分共面面积与横穿三角面，早期“横穿计数为零”不能排除共面深度竞争，更不能单凭截图把所有闪烁都称为大面积穿插。
-- 脚控超出腿链可达范围后的漂移也未被本轮显示修正解决。[可达性试验日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_left_front_reach_trial_test.log)针对上游 `juvenile_cow_public_torso_test.blend`，其 `torso_RX+1` 样本目标误差约 0.0292；试改又造成至少一贴图像素的表面移动或半像素截面削减，输出 `NO_CANDIDATE_SAVED`。这是上游诊断及未采用试验，不是对最新候选重新测得的数值；后续布局/样式脚本只改显示并检查机制不变，没有据此宣布该缺陷修复的依据。
+- 该独立候选已有三气候、左右角、公开躯干和面控；滑轨及身体控形风格已局部修正。[样式重开日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_body_style_reopen_test.log)记录 64 骨、三气候刻线两侧及端点、轨道宽高约 0.1/0.2、侧边控形间隙约 0.02，并输出 `BODY_STYLE_REOPEN_OK`。脚本比较十二组气候/面部/腿部组合修改前后的矩阵、几何与脚底，差值为零；它证明控形调整保留所测动力学，不能证明动力学基线本来无缺陷。[未选中斜视实拍](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_body_style_viewport_test/03_oblique_unselected_test.png)也不能替代完整轨道行程、下盘可见性和鼠标操作验收。
+- 下蹲腿部尖角、身体与腿侧面共面及下盘可见性仍未解决。[下蹲低斜视实拍](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_crouch_flank_viewport_test/03_warm_left_low_oblique_test.png)可见腿部折角及侧面闪烁；[接触诊断日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_crouch_flank_contact_test.log)明确输入是这份 `body_style` 候选，哈希 `e29bb7866859eddc077b435d68d4fd6614a8399c0a428b164848ec733321b275`。诊断区分共面面积与横穿三角面，早期“横穿计数为零”不能排除共面深度竞争，更不能单凭截图把所有闪烁都称为大面积穿插。
+- 脚控超出腿链可达范围后的漂移也未被本轮显示修正解决。[可达性试验日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/calf_left_front_reach_trial_test.log)针对上游 `juvenile_cow_public_torso_test.blend`，其 `torso_RX+1` 样本目标误差约 0.0292；试改又造成至少一贴图像素的表面移动或半像素截面削减，输出 `NO_CANDIDATE_SAVED`。这是上游诊断及未采用试验，不是对最新候选重新测得的数值；后续布局/样式脚本只改显示并检查机制不变，没有据此宣布该缺陷修复的依据。
 
 **三档、共面与共享动作的边界。** 三档腿仍未完成，不能拼接不同分支的局部通过。大幅缩腿、改变轮廓/弯曲或动作、增加隐藏限位，以及未获认可的实时布尔，都不能算保留原效果的修复。旧小僵尸的微量内收只针对已定位的局部共面，不能推论为大面积相交的通用解法；本次没有重开旧小僵尸或复测布尔性能，不补造量化结论。
 
-后来确实有牛狼同一 Action 的实验。[原动作诊断日志](D:/codex/OXAL/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_wolf_original_step_attempt1_test.log)记录旧成年 `seat_joint_center` 候选与狼工程、每腿 97 个采样，并明确输出 `no retarget, no gait verdict`。因此不能再泛称从未做过跨物种动作试验；也不能凭这一次短片段、相同骨名、Action 绑定或零脚底高度误差宣称完整兼容。比例适配、根运动与支撑期世界轨迹、三档、完整公共通道及失败拒绝仍须在同一最终整合版本验证；旧牛马、牛狼以及后续幼年候选的结论不得互相替代。
+后来确实有牛狼同一 Action 的实验。[原动作诊断日志](D:/codex/OXAL/插件开发/TEST/.dev/quadruped-seed-a83d_test/calf_eye_worker_test/cow_wolf_original_step_attempt1_test.log)记录旧成年 `seat_joint_center` 候选与狼工程、每腿 97 个采样，并明确输出 `no retarget, no gait verdict`。因此不能再泛称从未做过跨物种动作试验；也不能凭这一次短片段、相同骨名、Action 绑定或零脚底高度误差宣称完整兼容。比例适配、根运动与支撑期世界轨迹、三档、完整公共通道及失败拒绝仍须在同一最终整合版本验证；旧牛马、牛狼以及后续幼年候选的结论不得互相替代。
 
 **流程与验收。** 本轮曾直接删除隔离测试文件的行为已在下文按 D 的原始陈述保留，属于没有按规则转移到废弃目录的流程违规；本次未重新审计删除操作，不扩大推测被删范围。GUI 自动交互超时或只完成部分步骤时只能记录中断前得到的证据，不能写成鼠标实测通过；后台 `bpy.ops`、脚本写姿态、截图与真实鼠标点选拖动应分别说明。成年日志明确的 GUI 待验状态不能被成功保存或读过 Skills 覆盖。当前全套四足、幼年体、三档及最终整合验收仍未完成，用户最终验收也没有成立。
 

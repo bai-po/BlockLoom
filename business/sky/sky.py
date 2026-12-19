@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import math
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
@@ -42,13 +43,13 @@ from ...util.resources import (
     resolve_scene,
     resolve_view_layer,
 )
-from . import sky_color, sky_inputs, sky_state
+from . import sky_color, sky_idle, sky_inputs, sky_runtime, sky_state
 from .sky_schema import (
     AURORA_COLORS,
-    BLOCKY_LAYER_PARAMETERS,
     CELESTIAL_COLORS,
     CLOUD_STRUCTURE_KEYS,
     COLOR_KEYS,
+    OPTIONAL_PARAMETERS,
     PARAMETERS,
     RANGES,
     SKY_COLORS,
@@ -85,6 +86,9 @@ CLOUD_VIEW_REVISION = "oxal_sky_cloud_view_revision"
 CLOUD_VIEW_REVISIONS = {"2": 3, "3": 1}
 WORLD_SHADER_REVISION = "oxal_sky_world_shader_revision"
 CURRENT_WORLD_SHADER = 1
+WORLD_TRANSITIONS = "oxal_sky_world_transitions"
+WORLD_SAMPLERS = "oxal_sky_world_samplers"
+WORLD_ZERO = "oxal_sky_world_zero"
 BLOCKY_EXTENT_SCALE = "min(max(n, 2), 8) * (400.0 / 5400.0)"
 TILE_SIGNATURE = "oxal_sky_tile_signature"
 SAFE_FUNCTIONS = {
@@ -217,19 +221,15 @@ def input_activation_required(scene):
     if animation is None:
         return True
     prefixes = (sky_state.VALUES + ".", sky_state.SLOTS + "[")
-    if any(target.id == scene and target.data_path.startswith(prefixes)
-           for item in animation.drivers for variable in item.driver.variables for target in variable.targets):
-        return True
-    return any(
-        curve.driver is not None
-        and not curve.driver.is_valid
-        and any(
-            target.id == scene and target.data_path.startswith((*prefixes, '["' + sky_inputs.PREFIX))
-            for variable in curve.driver.variables
-            for target in variable.targets
-        )
-        for curve in animation.drivers
-    )
+    invalid_prefixes = (*prefixes, '["' + sky_inputs.PREFIX)
+    for curve in animation.drivers:
+        driver = curve.driver
+        paths = prefixes if driver.is_valid else invalid_prefixes
+        for variable in driver.variables:
+            for target in variable.targets:
+                if target.id == scene and target.data_path.startswith(paths):
+                    return True
+    return False
 
 
 def _scene_input_bindings(scene, controller):
@@ -250,7 +250,7 @@ def _scene_input_bindings(scene, controller):
     }
     for key in PARAMETERS:
         native = param_native(controller, key)
-        if key in BLOCKY_LAYER_PARAMETERS and native not in controller:
+        if key in OPTIONAL_PARAMETERS and native not in controller:
             continue
         if key in (V6_PARAMETERS | V7_PARAMETERS) and controller.get(VERSION) != RESOURCE_VERSION and native not in controller:
             continue
@@ -302,6 +302,11 @@ def _scene_input_bindings(scene, controller):
         ):
             raise ValueError("天空参数驱动缺失或已被改写，未重建数据")
         variables = {variable.name: variable for variable in driver.variables}
+        if (controller.get(sky_idle.DIRECT_INPUTS) == 1 and "base" in inputs
+                and path[0] != param_path(controller, "cloud_light_auto")):
+            if set(variables) != {"base"} or driver.expression != "base" or driver.use_self:
+                raise ValueError("天空直连参数驱动已被改写，未接管其它绑定")
+            inputs = {"base": inputs["base"]}
         for name, input_path in inputs.items():
             canonical = aliases.get(input_path,input_path)
             variable = variables.get(name)
@@ -319,10 +324,21 @@ def _scene_input_bindings(scene, controller):
     return targets, drivers
 
 
+def _contains_dependencies(root, references):
+    """Test actual ID references without walking shader trees on every panel redraw."""
+    domain = {root, *owned_ids(root)}
+    if INSTANCE in root and references <= domain:
+        return True
+    return references <= _expand_dependencies(root, domain)
+
+
 def _dependency_domain(root):
     """IDs reached from this sky, excluding unrelated copies with copied tags."""
+    return _expand_dependencies(root, {root, *owned_ids(root)})
+
+
+def _expand_dependencies(root, domain):
     instance = root[INSTANCE]
-    domain = {root, *owned_ids(root)}
     world = root.get(WORLD_REFERENCE)
     if isinstance(world, bpy.types.World):
         domain.add(world)
@@ -376,20 +392,9 @@ def _driver(owner, path, expression, variables, index=None):
 
 def _bind_input(scene, controller, key, index=None):
     native = param_native(controller, key)
-    suffix = "" if index is None else f"[{index}]"
-    variables = [
-        ("base", scene, sky_inputs.path(key) + suffix),
-        ("s", controller, '["oxal_mc_studio_selected_slot"]'),
-    ]
-    expression = "base"
-    for i in reversed(range(sky_state.SLOT_COUNT)):
-        variables.extend(
-            ((f"v{i}", scene, sky_inputs.path(key,i) + suffix),)
-        )
-        expression = f"v{i} if s=={i + 1} else {expression}"
-    if key == "cloud_light_auto":
-        variables.append(("automatic", controller, native_path(controller, "自动时间")))
-        expression = f"automatic or ({expression})"
+    expression, variables = sky_idle.input_spec(
+        scene, controller, key, index, direct=controller.get(sky_idle.DIRECT_INPUTS) == 1,
+    )
     _driver(
         controller,
         f"[{json.dumps(native, ensure_ascii=False)}]",
@@ -417,7 +422,7 @@ def _bind_parameters(scene, controller):
     )
     for key, (_caption, default, _native) in PARAMETERS.items():
         native = param_native(controller, key)
-        if key in BLOCKY_LAYER_PARAMETERS and native not in controller:
+        if key in OPTIONAL_PARAMETERS and native not in controller:
             continue
         if key in AURORA_COLORS:
             controller[native] = list(default)
@@ -470,6 +475,9 @@ def _bind_parameters(scene, controller):
 
 
 def _set_cloud_window_ranges(controller):
+    phase = param_native(controller, "aurora_phase")
+    if phase in controller:
+        controller.id_properties_ui(phase).update(**sky_inputs.input_settings("aurora_phase", controller[phase], True))
     for key in CLOUD_WINDOW_KEYS:
         caption, _default, _native = PARAMETERS[key]
         native = param_native(controller, key)
@@ -768,14 +776,22 @@ def _simplify_periodic_sampling(updates):
     return rollback
 
 
-def _tile_signature(obj, controller):
+def _tile_signature(obj, controller, *, compact=False):
     from .sky_contracts import _drivers
+
+    def dump_expression(tree):
+        # Keep producing the Blender 4.5 digest. Python 3.13 omits empty call
+        # keywords by default, so we also recognize that historical encoding.
+        if sys.version_info >= (3, 13):
+            return ast.dump(tree, show_empty=not compact)
+        text = ast.dump(tree)
+        return text.replace(", keywords=[])", ")") if compact else text
 
     geometry = [[tuple(vertex.co) for vertex in obj.data.vertices],
                 [tuple(poly.vertices) for poly in obj.data.polygons],
                 [[tuple(item.uv) for item in layer.data] for layer in obj.data.uv_layers]]
     # Geometry sampling drivers are maintained by the existing exact periodic-sampling contract.
-    drives = [entry for entry in _drivers(obj, {controller: "CONTROLLER"})
+    drives = [entry for entry in _drivers(obj, {controller: "CONTROLLER"}, dump_expression=dump_expression)
               if not entry[0].startswith("modifiers[")]
     payload = [geometry, drives, [(item.name, item.type) for item in obj.modifiers]]
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
@@ -920,11 +936,22 @@ def world_shader_needs_upgrade(root):
     return isinstance(world, bpy.types.World) and world.get(WORLD_SHADER_REVISION) != CURRENT_WORLD_SHADER
 
 
+def world_transition_available(root):
+    """An optional upgrade must not disable A14's on-demand controls."""
+    world = root.get(WORLD_REFERENCE)
+    return (isinstance(world, bpy.types.World) and world.get(WORLD_SHADER_REVISION) == CURRENT_WORLD_SHADER
+            and WORLD_ZERO not in world and world.get(WORLD_SAMPLERS, 1) == 1
+            and (WORLD_TRANSITIONS not in world or world[WORLD_TRANSITIONS] == 1))
+
+
 def cloud_view_needs_upgrade(root):
     """Compatibility entry used by the panel for the managed sky's visual revisions."""
-    from .sky_repair import aurora_view_needs_upgrade
+    from .sky_repair import aurora_view_needs_upgrade, cloud_angle_needs_upgrade
+    from .sky_visibility import REVISION
 
-    return cloud_materials_need_upgrade(root) or world_shader_needs_upgrade(root) or aurora_view_needs_upgrade(root)
+    return (cloud_materials_need_upgrade(root) or world_shader_needs_upgrade(root)
+            or REVISION not in root or aurora_view_needs_upgrade(root, include_motion=True)
+            or cloud_angle_needs_upgrade(root))
 
 
 def _link_style(root, settings):
@@ -1031,7 +1058,8 @@ def cloud_structure_plan(scene, root, controller, settings):
             _validate_tile_sources(root, obj, previous_settings)
             if TILE_SIGNATURE in obj:
                 try:
-                    intact = obj[TILE_SIGNATURE] == _tile_signature(obj, controller)
+                    intact = any(obj[TILE_SIGNATURE] == _tile_signature(obj, controller, compact=compact)
+                                 for compact in (False, True))
                 except (TypeError, ValueError, SyntaxError) as error:
                     raise ValueError("待替换的云对象含自定义网格或驱动：" + obj.name) from error
                 if not intact:
@@ -1073,8 +1101,9 @@ def replace_cloud_structure(scene, settings):
             item[ASSET_ID], item[VERSION], item[INSTANCE] = RESOURCE_ID, root[VERSION], root[INSTANCE]
         seal_owned(root, transaction.owned)
         controller.update_tag()
-        resolve_view_layer(scene).update()
-        root["oxal_mc_studio_cloud_structure"] = next_structure
+        with sky_runtime.reconcile(scene):
+            resolve_view_layer(scene).update()
+            root["oxal_mc_studio_cloud_structure"] = next_structure
     except Exception:
         if sampling_rollback is not None:
             sampling_rollback()
@@ -1103,14 +1132,22 @@ def replace_cloud_structure(scene, settings):
     return f"已应用云范围：{settings['cloud_distance']}×{settings['cloud_distance']}"
 
 
-def cloud_angle_contract(controller, *, automatic=True):
+@lru_cache(maxsize=4)
+def cloud_angle_expression(*, automatic=True, legacy=False):
+    # The long arc starts at day (t=d) and reaches night at the next sunset (t=r).
+    # Return along the short interval, easing into both ends without changing the long arc.
+    dusk = "(t-r)/max(.001,d-r)" if legacy else "(.5+.5*cos(pi*(t-r)/max(1e-7,d-r)))"
     expression = _native_expression(
-        "(day-(day-night)*((t-r)/max(.001,d-r) if t>=r and t<d else ((t-d)%24)/max(.001,24-d+r)))*pi/180"
+        f"(day-(day-night)*({dusk} if t>=r and t<d else ((t-d)%24)/max(.001,24-d+r)))*pi/180"
     )
+    return expression + " if automatic else day*pi/180" if automatic else expression
+
+
+def cloud_angle_contract(controller, *, automatic=True, legacy=False):
+    expression = cloud_angle_expression(automatic=automatic, legacy=legacy)
     pairs = [("day", "云光照日间角度"), ("night", "云光照夜间角度"),
              ("t", "计算时间"), ("r", "日落开始时间"), ("d", "夜晚完成过渡时间")]
     if automatic:
-        expression += " if automatic else day*pi/180"
         pairs.append(("automatic", "云光照自动过渡"))
     return expression, [(name, controller, native_path(controller, prop)) for name, prop in pairs]
 
@@ -1244,10 +1281,10 @@ def _audit_drivers(owned):
 def _configure_glow_node(glare):
     """Adapt native Glare configuration by socket capabilities, not version."""
     if glare.inputs.get("Type") is not None:
-        glare.inputs["Type"].default_value = "Fog Glow"
+        glare.inputs["Type"].default_value = "Bloom"
         glare.inputs["Quality"].default_value = "Medium"
     else:
-        glare.glare_type, glare.quality = "FOG_GLOW", "MEDIUM"
+        glare.glare_type, glare.quality = "BLOOM", "MEDIUM"
     glare.inputs["Size"].default_value = .25
 
 
@@ -1276,25 +1313,29 @@ def _glare_upstream(socket):
     return None
 
 
-def _known_014_glow(glare):
-    """Only the exact, unanimated released generator profile may be repaired."""
+def _known_legacy_glow(glare):
+    """Only replace the two untouched Fog Glow presets generated by this tool."""
     if (glare.name != "OXAL · 自动辉光" or glare.label or glare.mute
             or set(glare.keys()) != {"oxal_mc_studio_glow"}
             or glare.get("oxal_mc_studio_glow") is not True):
         return False
+    menu = glare.inputs.get("Type")
+    mode = menu.default_value if menu is not None else glare.glare_type
+    quality = glare.inputs["Quality"].default_value if menu is not None else glare.quality
+    size = {"High": .5, "Medium": .25}.get(quality.title())
+    if mode not in {"Fog Glow", "FOG_GLOW"} or size is None:
+        return False
     expected = {
         "Image": (1., 1., 1., 1.), "Threshold": 1., "Smoothness": .1,
         "Clamp": False, "Maximum": 10., "Strength": 1., "Saturation": 1.,
-        "Tint": (1., 1., 1., 1.), "Size": .5, "Streaks": 4,
+        "Tint": (1., 1., 1., 1.), "Size": size, "Streaks": 4,
         "Streaks Angle": 0., "Iterations": 3, "Fade": .9,
         "Color Modulation": .25, "Diagonal": True,
     }
     optional = {"Sun Position": (.5, .5), "Jitter": 0.,
                 "Kernel Data Type": "Float", "Float Kernel": 0., "Color Kernel": (.8, .8, .8, 1.)}
-    if glare.inputs.get("Type") is not None:
-        expected.update({"Type": "Fog Glow", "Quality": "High"})
-    elif glare.glare_type != "FOG_GLOW" or glare.quality != "HIGH":
-        return False
+    if menu is not None:
+        expected.update({"Type": mode, "Quality": quality})
     if not set(expected) <= {item.name for item in glare.inputs}:
         return False
     for item in glare.inputs:
@@ -1425,7 +1466,12 @@ class SkyTool:
                 _bind_parameters(scene, controller)
                 _cloud_pool(root, controller, templates, transaction)
                 _native_bindings(root, controller)
-                from .sky_repair import ROLES, initial_roles, world_contract
+                from .sky_repair import (
+                    ROLES,
+                    initial_roles,
+                    install_world_transitions,
+                    world_contract,
+                )
 
                 root[ROLES] = initial_roles(root, controller)
                 world_contract(world, controller)
@@ -1453,6 +1499,10 @@ class SkyTool:
                 root["oxal_mc_studio_sky_root"] = True
                 _audit_drivers(transaction.owned)
                 scene.collection.children.link(root)
+                # Do not include the generated, driver-heavy controller in Select All keying.
+                from . import sky_motion
+
+                sky_motion.protect(scene, controller)
                 self._activate(scene, world)
                 try:
                     # Finish provenance writes and unused-source retirement
@@ -1462,11 +1512,14 @@ class SkyTool:
                     prune_owned(root)
                     # Pruning can free unused IDs; keep rollback's exact set live.
                     transaction.owned = {root, *owned_ids(root)}
-                    update_start = perf_counter()
-                    controller.update_tag()
-                    resolve_view_layer(scene).update()
-                    update_ms = (perf_counter() - update_start) * 1000
-                    transaction.commit()
+                    install_world_transitions(scene, root, controller, world, fresh=True)
+                    transaction.prepare_commit()
+                    with sky_runtime.reconcile(scene, fresh=transaction):
+                        transaction.owned = {root, *owned_ids(root)}
+                        update_start = perf_counter()
+                        resolve_view_layer(scene).update()
+                        update_ms = (perf_counter() - update_start) * 1000
+                    transaction.finish_commit()
                 except Exception:
                     if owns(root, root):
                         transaction.owned = {root, *release_owned(root)}
@@ -1509,11 +1562,12 @@ class SkyTool:
 
         links = sky_linking.plan(root, controller, actual_structure(controller)) if root.get(VERSION) in MODERN_VERSIONS else []
         stored_inputs = sky_state.capture_inputs(scene)
-        previous_paths = [(target, target.data_path) for target, _ in targets]
+        # Slot specialization may replace variable targets during the transaction.
+        previous_paths = [target.data_path for target, _ in targets]
         previous_expressions = [(driver, driver.expression) for driver in drivers]
         previous_ranges = {
             param_native(controller, key): controller.id_properties_ui(param_native(controller, key)).as_dict()
-            for key in CLOUD_WINDOW_KEYS
+            for key in (*CLOUD_WINDOW_KEYS, "aurora_phase") if param_native(controller, key) in controller
         }
         previous_range_values = {native: controller[native] for native in previous_ranges}
         previous = scene.world
@@ -1536,7 +1590,8 @@ class SkyTool:
             self._activate(scene, world)
             sky_linking.apply(links)
             controller.update_tag()
-            resolve_view_layer(scene).update()
+            with sky_runtime.reconcile(scene):
+                resolve_view_layer(scene).update()
         except Exception:
             if sampling_rollback is not None:
                 sampling_rollback()
@@ -1547,7 +1602,8 @@ class SkyTool:
             for native, settings in previous_ranges.items():
                 controller.id_properties_ui(native).update(**settings)
                 controller[native] = previous_range_values[native]
-            for target, path in previous_paths:
+            restored, _ = _scene_input_bindings(scene, controller)
+            for (target, _), path in zip(restored, previous_paths, strict=True):
                 target.data_path = path
             for driver, expression in previous_expressions:
                 driver.expression = expression
@@ -1580,6 +1636,10 @@ class SkyTool:
         scene = resolve_scene(scene_uid)
         root_for(scene)
         action = options.get("action")
+        if action in {"optimize_playback", "restore_motion"}:
+            from . import sky_motion
+
+            return sky_motion.execute(scene, options)
         if action == "upgrade_sky":
             from . import sky_repair
 
@@ -1594,6 +1654,8 @@ class SkyTool:
             if root is None:
                 raise ValueError("请先加载天空")
             return sky_color.enable_celestial(scene, root, controller_for(root), root.get(WORLD_REFERENCE))
+        if action == "runtime":
+            return sky_runtime.execute(scene, options)
         if action == "cloud_mode":
             from .sky_modes import execute
 
@@ -1693,7 +1755,7 @@ class SkyTool:
         private_tree = False
         nodes_created, replaced, shading, sockets_created, parameters_changed = [], [], [], [], []
         previous_active = None
-        outcome = "已连接196默认辉光、合成预览和 GPU 合成器"
+        outcome = "已连接辉光、合成预览和 GPU 合成器"
         try:
             if grouped:
                 if tree is None:
@@ -1740,31 +1802,32 @@ class SkyTool:
             if existing is not None:
                 glare = existing
                 outcome = "已复用最终输出中的辉光，保留已有参数与动画，并连接合成预览"
-                if glare.id_data == tree and _known_014_glow(glare):
+                if glare.id_data == tree and _known_legacy_glow(glare):
                     upstream = glare.inputs["Image"]
                     duplicate = _glare_upstream(upstream)
                     consumers = tuple(glare.outputs["Image"].links)
-                    private_duplicate = (target.links[0].from_node == glare and duplicate is not None
+                    private_output = (target.links[0].from_node == glare
                         and all(link.to_socket == target or (link.to_node.type == "VIEWER"
-                                and link.to_node.get("oxal_mc_studio_glow_preview")) for link in consumers)
+                                and link.to_socket == link.to_node.inputs[0]) for link in consumers)
                         and not any(socket.is_linked for socket in glare.outputs if socket.name != "Image"))
-                    if private_duplicate:
+                    if (private_output and duplicate is not None and all(link.to_socket == target
+                            or link.to_node.get("oxal_mc_studio_glow_preview") for link in consumers)):
                         replaced.append((target, tuple(link.from_socket for link in target.links)))
                         tree.links.new(upstream.links[0].from_socket, target)
                         outcome = "已绕过上一版重复生成的辉光，保留原辉光参数与动画"
-                    else:
+                    elif private_output and duplicate is None:
                         attributes = ({"glare_type": glare.glare_type, "quality": glare.quality}
                                       if glare.inputs.get("Type") is None else {})
                         values = [(socket, tuple(socket.default_value) if not isinstance(socket.default_value, (str, bool, int, float))
                                    else socket.default_value) for socket in glare.inputs if hasattr(socket, "default_value")]
                         parameters_changed.append((glare, attributes, values))
                         _configure_glow_node(glare)
-                        outcome = "已将未经修改的0.1.4辉光恢复为196默认，保留节点与全部绑定"
+                        outcome = "已将原插件默认的雾晕切换为辉光，保留原节点和连接"
                 preview_source = target.links[0].from_socket
             else:
                 glare = tree.nodes.new("CompositorNodeGlare")
                 nodes_created.append(glare)
-                glare.name = "OXAL · 自动辉光"
+                glare.name = "OXAL · 辉光"
                 glare["oxal_mc_studio_glow"] = True
                 _configure_glow_node(glare)
                 glare.location = (output.location.x - 220, output.location.y)
@@ -1869,8 +1932,9 @@ class SkyTool:
             if action == "key_slot":
                 sky_state.materialize_inputs(scene)
                 path = sky_inputs.path("preset_slot")
-                if not scene.keyframe_insert(path, frame=frame):
-                    raise ValueError("天空选择关键帧未插入")
+                with sky_runtime.reconcile(scene):
+                    if not scene.keyframe_insert(path, frame=frame):
+                        raise ValueError("天空选择关键帧未插入")
                 animation = scene.animation_data
                 if animation and animation.action:
                     for curve in action_fcurves(animation.action, slot=animation.action_slot):

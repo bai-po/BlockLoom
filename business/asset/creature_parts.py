@@ -236,7 +236,7 @@ def _component_library(root):
     from . import creatures
 
     version = root.get("blockloom_creature_version")
-    if version in {"0.1.37", creatures.CREATURE_VERSION}:
+    if version in {"0.1.37", "0.1.38", "0.1.39", "0.1.40", "0.1.41", creatures.CREATURE_VERSION}:
         return creatures.LIBRARY
     raise ValueError("该生物由旧资源版本创建，组件库已不再随插件提供；请重新导入生物后再编辑")
 
@@ -543,6 +543,8 @@ def _append(transaction, root, key, token, *, verify_owner=True):
         from .creature_packs import replace
 
         replace(group, digest, transaction.track)
+    from .creature_skins import inherit
+    inherit(root, group)
     if (
         group.get(COMPONENT) != token
         or not group.objects

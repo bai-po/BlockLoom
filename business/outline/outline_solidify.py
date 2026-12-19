@@ -23,6 +23,7 @@ from ...util.ownership import (
     require_no_external_users,
     require_owned,
 )
+from ...util.resources import ASSET_ID
 from ..enchantment import enchantment
 from . import outline_alpha
 
@@ -241,15 +242,24 @@ def _exclusive(root, obj, transaction=None):
         scenes = tuple(obj.users_scene)
         if len(scenes) != 1:
             raise ValueError("描边目标必须属于唯一场景")
-        if transaction is None or not transaction.ids:
+        asset = root.get(ASSET_ID) == "oxal.library"
+        if not asset and (transaction is None or not transaction.ids):
             require_no_external_users(scenes[0], root, existing)
         else:
-            domain = {root, *owned_ids(root), *transaction.ids}
+            from ..asset.asset_collections import is_native_parent
+
+            domain = {root, *owned_ids(root)}
+            if transaction is not None:
+                domain.update(transaction.ids)
             domain.update(value for item in tuple(domain) for field in ("node_tree", "shape_keys")
                           if isinstance(value := getattr(item, field, None), bpy.types.ID))
             references = explicit_scene_ids(scenes[0], root=root)
             for item, users in bpy.data.user_map(subset=existing).items():
-                if any(user not in domain and not (user == scenes[0] and item not in references) for user in users):
+                for user in users:
+                    if user in domain or (user == scenes[0] and item not in references):
+                        continue
+                    if asset and item == obj and is_native_parent(scenes[0], user, item):
+                        continue
                     raise ValueError("外部数据仍引用描边目标，未追加或移除材质槽")
 
 

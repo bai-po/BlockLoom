@@ -634,7 +634,7 @@ def replace(root, rig, values, asset_path, prepare):
     """Prepare source-backed replacement, then retire only confirmed old objects."""
     ensure_mutation_allowed()
     from . import human_back242
-    from .human_source import CURRENT, armor_path, model_version, root_name
+    from .human_source import SKIN_BOOT_VERSIONS, armor_path, model_version, root_name
 
     is242 = human_back242.current(root)
     all_back_bones = back.all_bones(root)
@@ -999,7 +999,7 @@ def replace(root, rig, values, asset_path, prepare):
                         _restore_materials(obj, record)
                     armor_records[obj] = record
                     initialize_geometry(obj, leg_rig=rig if model_uses_leg_plates(root) else None,
-                                        track=transaction.track if model_version(root) == CURRENT else None)
+                                        track=transaction.track if model_version(root) in SKIN_BOOT_VERSIONS else None)
         if skin:
             for obj in incoming:
                 for modifier in obj.modifiers:

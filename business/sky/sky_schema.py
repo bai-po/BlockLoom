@@ -12,6 +12,8 @@ AURORA_COLOR_BOTTOM = (0.06, 0.92, 0.72)
 AURORA_COLOR_TOP = (0.48, 0.16, 0.88)
 COLOR_KEYS = SKY_COLORS | CELESTIAL_COLORS | AURORA_COLORS
 NEUTRAL_COLOR = (1.0, 1.0, 1.0)
+DEFAULT_CLOUD_RANGE = 2
+LEGACY_CLOUD_RANGES: dict[str, int] = dict.fromkeys(("cloud_distance", "cloud_shadow_distance", "blocky_extent"), 4)
 
 # These inputs require the v6 asset. Older skies can still store them in slots
 # and portable presets without requiring drivers that their controller lacks.
@@ -31,7 +33,7 @@ V6_PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "aurora_seed": ("极光随机种子", 0, "极光随机种子"),
     "aurora_fade": ("极光渐显开始", 19.0, "极光渐显开始"),
     "aurora_transition": ("极光过渡时长", 1.5, "极光过渡时长"),
-    "aurora_speed": ("极光时间速度", 0.55, "极光时间速度"),
+    "aurora_speed": ("极光漂移幅度", 0.55, "极光时间速度"),
     "stars_direction": ("星空旋转方向", 0.0, "星空旋转方向"),
     "aurora_color_bottom": ("极光底色", AURORA_COLOR_BOTTOM, "极光底色"),
     "aurora_color_top": ("极光顶色", AURORA_COLOR_TOP, "极光顶色"),
@@ -56,6 +58,49 @@ V7_PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "anime_softness": ("柔度", 0.46, "自然积云柔度"),
 }
 
+CLOUD_FADE_KEYS = {
+    0: "original_fade_distance",
+    1: "soft_fade_distance",
+    2: "blocky_fade_distance",
+    3: "anime_fade_distance",
+}
+AURORA_MOTION_ITEMS = (
+    ("SKY", "跟随天空", "按天空时间循环", 0),
+    ("PLAY", "独立播放", "按时间线帧号循环，天空时间可以保持不变", 1),
+    ("MANUAL", "手动", "直接调整极光相位或为它插入关键帧", 2),
+)
+AURORA_MOTION_PARAMETERS: dict[str, tuple[str, Any, str]] = {
+    "aurora_motion": ("极光运动", 0, "极光运动"),
+    "aurora_period": ("每圈帧数", 2400, "极光每圈帧数"),
+    "aurora_phase": ("极光相位（°）", 0.0, "极光相位"),
+    "aurora_follow_day": ("随昼夜显隐", True, "极光随昼夜显隐"),
+}
+
+AURORA_FLOW_PARAMETERS: dict[str, tuple[str, Any, str]] = {
+    "aurora_flow_enabled": ("本体流动", False, "极光本体流动"),
+}
+
+AURORA_PATTERN_ITEMS = (
+    ("STILL", "静止", "固定光带和光束，保留昼夜显隐", 0),
+    ("ORBIT", "循环移动", "整片极光按原轨迹绕圈", 1),
+    ("CURTAIN", "本体移动", "光带在原地分段起伏，保留已设的循环幅度", 2),
+    ("BOTH", "叠加", "同时绕圈和起伏", 3),
+    ("LEGACY", "旧版联动", "沿用旧工程的本体流动关键帧", 4),
+)
+AURORA_STYLE_PARAMETERS: dict[str, tuple[str, Any, str]] = {
+    "aurora_pattern": ("移动方式", 1, "极光移动方式"),
+    "aurora_fold_strength": ("起伏幅度", 1.0, "极光起伏幅度"),
+    "aurora_beams": ("光束效果", False, "极光光束效果"),
+}
+
+FADE_PARAMETERS: dict[str, tuple[str, float, str]] = {
+    "original_fade_distance": ("原版云淡出距离", 0.0, "原版云淡出距离"),
+    "soft_fade_distance": ("柔光云淡出距离", 0.0, "柔光云淡出距离"),
+    "blocky_fade_distance": ("方块云淡出距离", 0.0, "方块云淡出距离"),
+    "anime_fade_distance": ("动漫云淡出距离", 0.0, "动漫云淡出距离"),
+    "aurora_fade_distance": ("极光淡出距离", 0.0, "极光淡出距离"),
+}
+
 BLOCKY_LAYER_PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "blocky_lower_opacity": ("不透明度", 1.0, "一云层不透明度"),
     "blocky_upper_style": ("方块风格", 1.0, "二云层方块风格"),
@@ -64,10 +109,23 @@ BLOCKY_LAYER_PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "blocky_upper_softness": ("柔度", -1.0, "二云层柔度"),
     "blocky_lower_scale": ("云团大小", 1.0, "一云层云团大小"),
     "blocky_upper_scale": ("云团大小", 1.0, "二云层云团大小"),
-    "blocky_extent": ("覆盖范围（N×N）", 4, "方块云覆盖范围"),
+    "blocky_extent": ("覆盖范围（N×N）", DEFAULT_CLOUD_RANGE, "方块云覆盖范围"),
 }
 
+# Compatible additions to v7. Older controllers only acquire these on explicit upgrade.
+OPTIONAL_PARAMETERS = (
+    BLOCKY_LAYER_PARAMETERS | FADE_PARAMETERS | AURORA_MOTION_PARAMETERS
+    | AURORA_FLOW_PARAMETERS | AURORA_STYLE_PARAMETERS
+)
+
 V6_DESCRIPTIONS = {
+    **{
+        key: f"{label}（米）。0 沿用原效果，正数设定完全淡出的位置。"
+        + ("受云 N×N 实体范围限制。" if key in ("original_fade_distance", "soft_fade_distance")
+           else "远距离会自动扩展承载面。")
+        + "请把视图或相机裁剪终点调到更远处"
+        for key, (label, _, _) in FADE_PARAMETERS.items()
+    },
     "blocky_extent": "两层方块云的实体范围，每边 N × 800 米。独立于云团大小和相机裁剪。",
     "orbit_tilt": "太阳与月亮的轨道侧倾角（度），同步天空贴图、光晕和灯光",
     "oklch_strength": "混合原版 RGB 渐变与 OKLCH 晨昏色相过渡",
@@ -76,7 +134,11 @@ V6_DESCRIPTIONS = {
     "moon_halo_strength": "月亮周围的冷色散射光晕强度",
     "overcast": "由晴空向柔和、低对比的阴天过渡",
     "rain": "降低直射光并加强低空湿雾，调节雨天氛围",
-    "aurora_enabled": "显示夜间远景极光光幕",
+    "aurora_enabled": "显示远景极光光幕",
+    "aurora_motion": "跟随天空时间、按时间线独立播放，或用相位关键帧控制极光",
+    "aurora_period": "独立播放一圈的帧数，越小越快。第 1 帧位于起始相位",
+    "aurora_phase": "一圈为 360°。拖动可前后各转 10 圈，输入可达 ±360000°。独立播放时设置起点，手动时支持关键帧、反转和停顿",
+    "aurora_follow_day": "按天空昼夜渐显渐隐。关闭后白天也能显示极光，不改变天空时间",
     "aurora_strength": "极光光幕的发光强度",
     "aurora_brightness": "极光光幕的亮度倍率",
     "aurora_blocky": "由连续光幕过渡到带柔边的方块光柱",
@@ -84,7 +146,11 @@ V6_DESCRIPTIONS = {
     "aurora_seed": "极光随机种子，切换不同极光形态与朝向",
     "aurora_fade": "极光傍晚开始渐显的时刻（小时），凌晨对称渐隐",
     "aurora_transition": "极光渐显与渐隐的持续时间（小时）",
-    "aurora_speed": "极光纹理在 24 小时无缝循环中的变化幅度",
+    "aurora_speed": "整片极光绕圈的幅度。切换到本体移动时保留此值",
+    "aurora_pattern": "选择静止、循环移动、本体移动或两种运动叠加",
+    "aurora_fold_strength": "光带各段起伏的幅度，1 沿用原本体流动的幅度",
+    "aurora_beams": "在极光上显示细长光束。光束跟随所选移动方式，独立于光带起伏",
+    "aurora_flow_enabled": "沿用极光运动的时间和相位，让光带逐段起伏，光丝随光带移动。漂移幅度设为 0 时只保留起伏",
     "stars_direction": "星空旋转方向偏移角（度），0° 与月亮运行方向一致，180° 反向",
     "aurora_color_bottom": "极光底部云雾与下缘的主发光颜色",
     "aurora_color_top": "极光上方竖直光柱渐隐处的颜色",
@@ -170,14 +236,14 @@ PARAMETERS: dict[str, tuple[str, Any, str]] = {
     "cloud_moving": ("自动云移动", False, "云移动启用"),
     "cloud_height": ("云高度", 50.0, "云高度"),
     "cloud_rotation": ("云旋转角度", 0.0, "云旋转角度"),
-    "cloud_distance": ("云距离（N×N）", 4, "云距离"),
-    "cloud_shadow_distance": ("云阴影距离（N×N）", 4, "云阴影距离"),
+    "cloud_distance": ("云距离（N×N）", DEFAULT_CLOUD_RANGE, "云距离"),
+    "cloud_shadow_distance": ("云阴影距离（N×N）", DEFAULT_CLOUD_RANGE, "云阴影距离"),
     "cloud_speed": ("基础速度", 50.0, "云移动速度"),
     "cloud_speed_mode": ("速度模式", "SAME", "云移动速度模式"),
     "cloud_offset": ("手动云位移", 0.0, "云手动X位移"),
     **V6_PARAMETERS,
     **V7_PARAMETERS,
-    **BLOCKY_LAYER_PARAMETERS,
+    **OPTIONAL_PARAMETERS,
 }
 
 # Global geometry/mode settings never participate in automatic slot animation.
@@ -188,6 +254,12 @@ CLOUD_STRUCTURE_KEYS = (
 
 # Native local.31 controller UI limits, including its distinct soft ranges.
 RANGES = {
+    **dict.fromkeys(FADE_PARAMETERS, (0.0, 16000.0)),
+    "aurora_motion": (0, 2),
+    "aurora_pattern": (0, 4),
+    "aurora_fold_strength": (0.0, 1.0),
+    "aurora_period": (1, 1000000),
+    "aurora_phase": (-360000.0, 360000.0),
     'time': (0.0, 24.0),
     'start_time': (0.0, 24.0),
     'frames_per_hour': (1.0, 5000.0),
@@ -291,6 +363,9 @@ RANGES = {
 }
 
 SOFT_RANGES = {
+    **dict.fromkeys(FADE_PARAMETERS, (0.0, 8000.0)),
+    "aurora_period": (24, 4800),
+    "aurora_phase": (-3600.0, 3600.0),
     'blocky_upper_coverage': (0.0, 1.0),
     'blocky_upper_softness': (0.0, 1.0),
     'orbit_tilt': (-45.0, 45.0),
@@ -351,11 +426,22 @@ def snapshot(values) -> dict[str, Any]:
     return {key: tuple(getattr(values, key)) if key in COLOR_KEYS else getattr(values, key) for key in PARAMETERS}
 
 
+def legacy_aurora_style(flow, *, animated=False):
+    """Translate the old coupled flow switch without changing orbital speed or the clock."""
+    return {
+        "aurora_pattern": 4 if animated else (3 if flow else 1),
+        "aurora_beams": bool(flow),
+        "aurora_fold_strength": 1.0,
+    }
+
+
 def validated(values: dict[str, Any]) -> dict[str, Any]:
     """Validate a complete portable snapshot before changing any property."""
     import math
 
-    values = {**{key: field[1] for key, field in BLOCKY_LAYER_PARAMETERS.items()}, **values}
+    if "aurora_pattern" not in values and "aurora_flow_enabled" in values:
+        values = {**legacy_aurora_style(values["aurora_flow_enabled"]), **values}
+    values = {**{key: field[1] for key, field in OPTIONAL_PARAMETERS.items()}, **values}
     if set(values) != set(PARAMETERS):
         raise ValueError("天空参数字段与当前格式不一致")
     result = {}
@@ -469,6 +555,21 @@ V6_NATIVE_NAMES: dict[str, str] = {
     "极光亮度": "06·09_极光亮度",
     "极光方块面数": "06·10_极光方块面数",
     "极光随机种子": "06·11_极光随机种子",
+    "极光淡出距离": "06·12_极光淡出距离",
+    "极光运动": "06·13_极光运动",
+    "极光每圈帧数": "06·14_极光每圈帧数",
+    "极光相位": "06·15_极光相位",
+    "极光随昼夜显隐": "06·16_极光随昼夜显隐",
+    "极光本体流动": "06·17_极光本体流动",
+    "极光流动速度": "06·18_极光流动速度",
+    "极光摆动幅度": "06·19_极光摆动幅度",
+    "极光褶皱尺度": "06·20_极光褶皱尺度",
+    "极光明暗起伏": "06·21_极光明暗起伏",
+    "极光流动方向": "06·22_极光流动方向",
+    "极光流动相位": "06·23_极光流动相位",
+    "极光移动方式": "06·24_极光移动方式",
+    "极光起伏幅度": "06·25_极光起伏幅度",
+    "极光光束效果": "06·26_极光光束效果",
     # 07 · 大气与天气
     "电影感色相过渡": "07·01_电影感色相过渡",
     "大气光晕开关": "07·02_大气光晕开关",
@@ -527,6 +628,8 @@ V6_NATIVE_NAMES: dict[str, str] = {
     "星河密度": "05·12_星河密度",
     "云手动Y位移": "10·23_云手动Y位移",
     "云类型": "10·24_云类型",
+    "原版云淡出距离": "10·25_原版云淡出距离",
+    "柔光云淡出距离": "10·26_柔光云淡出距离",
     "方块棉花糖风格": "11·01_方块棉花糖风格",
     "棉花糖云覆盖率": "11·02_棉花糖云覆盖率",
     "棉花糖云厚度": "11·03_棉花糖云厚度",
@@ -545,6 +648,8 @@ V6_NATIVE_NAMES: dict[str, str] = {
     "一云层云团大小": "11·18_一云层云团大小",
     "二云层云团大小": "11·19_二云层云团大小",
     "方块云覆盖范围": "11·20_方块云覆盖范围",
+    "方块云淡出距离": "11·21_方块云淡出距离",
+    "动漫云淡出距离": "11·22_动漫云淡出距离",
     # 99 · 内部只读计算状态（沉底不干扰调参）
     "计算时间": "99·01_计算时间",
     "太阳当前可见度": "99·02_太阳当前可见度",
@@ -567,6 +672,8 @@ V6_NATIVE_NAMES: dict[str, str] = {
     "云接力预接力距离": "99·19_云接力预接力距离",
     "天空雾默认底部基准": "99·20_天空雾默认底部基准",
     "丁达尔雾默认底部基准": "99·21_丁达尔雾默认底部基准",
+    "极光运动时间": "99·22_极光运动时间",
+    "极光显隐时间": "99·23_极光显隐时间",
     "OXAL天空版本": "99·99_OXAL天空版本",
 }
 

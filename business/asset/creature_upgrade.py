@@ -88,6 +88,13 @@ def upgrade(scene, root, rig, options):
     new_root = next(c for c in creatures.instances(scene) if c[INSTANCE] == options["creation_id"])
     new_rig = new_root[creatures.RIG]
     try:
+        # An authored third eyelid used to be independent. Do not add the
+        # paired blink to an existing pose or Action a second time.
+        third = rig.pose.bones.get("第三眼皮")
+        if third and (abs(third.location.z) > 1e-5 or _constraint_animated(rig, third)):
+            for constraint in new_rig.pose.bones["第三眼皮"].constraints:
+                if constraint.type == "TRANSFORM" and constraint.subtarget == "双眼 · 眨眼":
+                    constraint.influence = 0.0
         for field, value in values.items():
             creatures._style(scene, new_root, new_rig, field, value)
         for prop, value in rig.items():

@@ -543,7 +543,14 @@ def _point(point, rotation=None, variant=None):
             for index, name in enumerate("XYZ"):
                 if name != axis:
                     offset[index] *= factor
-        point = origin + Matrix.Rotation(angle, 3, axis) @ offset
+        if "angle" in rotation:
+            offset = Matrix.Rotation(angle, 3, axis) @ offset
+        else:
+            # Newer Java models may specify an XYZ rotation instead of axis/angle.
+            for name in ("x", "y", "z"):
+                if rotation.get(name):
+                    offset = Matrix.Rotation(math.radians(rotation[name]), 3, name.upper()) @ offset
+        point = origin + offset
     for axis in ("x", "y", "z"):
         if variant and variant.get(axis):
             point = Vector((8, 8, 8)) + Matrix.Rotation(
@@ -618,7 +625,22 @@ def model_point(point, rotation=None, variant=None):
 
 
 def elements(transaction: Creation, name, data: dict, material_for, variant=None):
+    return element_group(transaction, name, [(data, material_for, variant)])
+
+
+def element_group(transaction: Creation, name, parts):
+    """Build a single editable mesh, keeping each source part's UVs and transform."""
+    from .asset_surfaces import build
+
     vertices, faces, uvs, indices, materials = [], [], [], [], []
+    for data, material_for, variant in parts:
+        _append_elements(data, material_for, variant, vertices, faces, uvs, indices, materials)
+    if not faces:
+        raise ValueError("源模型不包含可见几何：" + name)
+    return build(transaction, name, vertices, faces, uvs, materials, indices, mesh_object)
+
+
+def _append_elements(data, material_for, variant, vertices, faces, uvs, indices, materials):
     textures = data.get("textures", {})
     extra = descriptor_matrix(variant or {})
     for element in data.get("elements", []):
@@ -660,10 +682,6 @@ def elements(transaction: Creation, name, data: dict, material_for, variant=None
                 coordinates = _locked_uv(side, variant, coordinates)
             uvs.append(coordinates)
             indices.append(materials.index(mat))
-    if not faces:
-        raise ValueError("源模型不包含可见几何：" + name)
-    from .asset_surfaces import build
-    return build(transaction,name,vertices,faces,uvs,materials,indices,mesh_object)
 
 
 @overload

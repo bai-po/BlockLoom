@@ -192,6 +192,8 @@ def celestial_insertion_point(scene, world, controller, root):
         raise ValueError("天空 World 不可编辑，无法添加日月配色")
     if any(other != scene and other.world == world for other in bpy.data.scenes):
         raise ValueError("天空 World 被多个场景共用，未改写日月配色节点")
+    from .sky import WORLD_SAMPLERS
+
     switch, _images = world_contract(world, controller)
     coupled = celestial_is_coupled(controller)
     paths = {
@@ -215,7 +217,7 @@ def celestial_insertion_point(scene, world, controller, root):
         if (not bg or bg.type != "BACKGROUND" or not mask or mask.type != "MIX_RGB"
                 or not selector or selector.type != "MIX_RGB"
                 or not _linked_from(selector.inputs[0], switch.outputs[0])
-                or not _linked_from(mask.inputs[1], selector.outputs[0])
+                or (WORLD_SAMPLERS not in world and not _linked_from(mask.inputs[1], selector.outputs[0]))
                 or tree.nodes.get(node_name + " · 保留明暗")):
             raise ValueError(f"原生{body}贴图节点已更改，未覆盖 World")
         socket = bg.inputs["Color"]

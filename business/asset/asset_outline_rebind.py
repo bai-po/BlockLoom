@@ -70,6 +70,8 @@ def _only_parent_reference(child, root):
 
 
 def _preflight(scene, root):
+    from .asset_collections import is_native_parent
+
     require_owned(root, (root,))
     if root.type != "MESH" or root.mode != "OBJECT":
         raise ValueError("重新绑定附魔描边只支持物体模式的独立物品Mesh根")
@@ -82,7 +84,7 @@ def _preflight(scene, root):
     for user in bpy.data.user_map(subset=(root,)).get(root, ()):
         if user in domain or (user == scene and root not in references):
             continue
-        if not _only_parent_reference(user, root):
+        if not is_native_parent(scene, user, root) and not _only_parent_reference(user, root):
             raise ValueError("其它数据显式引用物品根，无法安全重新绑定：" + user.name)
     if solidify.RECORD in root:
         return solidify.retire_for_rebind(None, root, root)

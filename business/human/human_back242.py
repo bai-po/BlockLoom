@@ -27,6 +27,7 @@ SOLO_STATE = "oxal_human_back_solo_state"
 SOLO_UID = "oxal_human_back_solo_uid"
 SOURCE = Path(__file__).resolve().parents[2] / "asset/human/oxal_back_parts_2_4_2.blend"
 COLLECTIONS = {1: "OXAL_BACK_2_4_2_ELYTRA", 2: "OXAL_BACK_2_4_2_CAPE"}
+_CAPE_TEXTURE_UV = "BlockLoom · 披风 2:1"
 
 
 def current(root):
@@ -84,6 +85,49 @@ def prune_initial(root, rig, transaction):
     root[MEMBERS] = {}
 
 
+def _orient_cape(mesh, transaction=None):
+    """Map the authored cape as seen from behind, without editing shared images."""
+    layers = mesh.uv_layers
+    if _CAPE_TEXTURE_UV in layers:
+        return False
+    if len(layers) != 1 or "UVMap" not in layers or mesh.is_editmode:
+        raise ValueError("披风 UV 来源不符或正在编辑，未覆盖")
+    old = [tuple(loop.uv) for loop in layers["UVMap"].data]
+    mapped = old.copy()
+    # The built-in selector reads a named 64x64 UV and expands its top half.
+    # Flip the outer face, top and both sides around U=6, the lining around
+    # U=17. The source hem also has its ten-pixel axis running through depth.
+    for face in mesh.polygons:
+        columns = {round(old[i][0] * 64) for i in face.loop_indices}
+        if columns not in ({1, 11}, {0, 1}, {11, 12}, {12, 22}, {11, 21}):
+            raise ValueError("披风贴图分区不符，未覆盖")
+        for i in face.loop_indices:
+            u, v = old[i]
+            if columns == {11, 21}:
+                mapped[i] = (21 / 64 - 10 * (1 - v), 63 / 64 + (u - 11 / 64) / 10)
+            else:
+                mapped[i] = ((34 if columns == {12, 22} else 12) / 64 - u, v)
+
+    def restore():
+        if _CAPE_TEXTURE_UV in layers:
+            layers.remove(layers[_CAPE_TEXTURE_UV])
+        for loop, uv in zip(layers["UVMap"].data, old, strict=True):
+            loop.uv = uv
+        layers["UVMap"].active_render = True
+        mesh.update()
+
+    if transaction is not None:
+        transaction.on_rollback(restore)
+    # PNG and resource-pack shaders use the default UV directly (64x32).
+    direct = layers.new(name=_CAPE_TEXTURE_UV, do_init=False)
+    for src, dst, (u, v) in zip(layers["UVMap"].data, direct.data, mapped, strict=True):
+        src.uv = (u, v)
+        dst.uv = (u, 2 * v - 1)
+    direct.active_render = True
+    mesh.update()
+    return True
+
+
 def template(transaction, root, body_rig, rig, mode, mesh):
     """Validate the immutable closure before copying into the actual main rig."""
     from . import human_back as back
@@ -94,6 +138,8 @@ def template(transaction, root, body_rig, rig, mode, mesh):
         raise ValueError("2.4.2背饰缺少独立追加来源证明")
     if "胸口" not in body_rig.data.bones:
         raise ValueError("人模主骨架缺少胸口，未添加背饰")
+    if mode == 2:
+        _orient_cape(mesh.data)
     return rig
 
 
@@ -281,6 +327,14 @@ def repair_display(transaction, root, rig, mode):
     require_no_external_users(cast(Any, bpy.context.scene), root, (rig.data,))
     if root.get(back.CONTRACT) != contract(root, rig):
         raise ValueError("背饰结构或驱动已变化，未覆盖控制器显示")
+    if mode == 2:
+        cape, = (obj for obj in members(root) if obj.get(SOURCE_NAME) == back.MODE_OBJECT[2])
+        require_owned(root, (cape.data,))
+        require_no_external_users(cast(Any, bpy.context.scene), root, (cape.data,))
+        if _orient_cape(cape.data, transaction):
+            previous = root[back.CONTRACT]
+            transaction.on_rollback(lambda: root.__setitem__(back.CONTRACT, previous))
+            root[back.CONTRACT] = contract(root, rig)
     names = back.bones(mode, root)
     with AppendTransaction(SOURCE) as source:
         collection = source.append_collection(COLLECTIONS[mode])

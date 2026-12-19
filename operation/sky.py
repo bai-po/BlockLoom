@@ -53,6 +53,22 @@ class OXALMCSTUDIO_OT_sky_command(Operator):
     action: StringProperty(options={"SKIP_SAVE"})
 
     @classmethod
+    def description(cls, context: Context, properties) -> str:
+        if properties.action == "runtime/policy/1":
+            return (
+                "保持特效当前的开关状态，仅加载需要的资源。\n"
+                "例如关闭极光时释放相关资源，再次开启时重新加载。\n"
+                "时间、亮度仍可插帧。要用关键帧控制特效开关，请选「完整加载」。"
+            )
+        if properties.action == "runtime/policy/0":
+            return (
+                "关闭按需加载，保留完整资源，不改变特效当前的开关状态。\n"
+                "可给极光、星空、雾等开关插入关键帧。\n"
+                "例如在夜景中，第 99 帧关闭极光并插帧，第 100 帧开启极光并插帧。"
+            )
+        return ""
+
+    @classmethod
     def poll(cls, context):
         return _ready(context)
 
@@ -61,6 +77,10 @@ class OXALMCSTUDIO_OT_sky_command(Operator):
             ensure_mutation_allowed()
             scene = cast(Scene, context.scene)
             options: dict[str, Any] = {"action": self.action}
+            if self.action in {"optimize_playback", "restore_motion"}:
+                options["snapshot"] = sky.playback_request(scene, self.action)
+            if self.action.startswith("runtime/"):
+                options = {"action": "runtime", "snapshot": sky.runtime_request(scene, self.action[8:])}
             if self.action == "cloud_apply":
                 options["structure"] = cloud_structure_snapshot(getattr(scene, VALUES))
             if self.action in {"save_slot", "apply_slot", "clear_slot", "key_slot"}:

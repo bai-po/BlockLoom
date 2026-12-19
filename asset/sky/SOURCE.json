@@ -204,9 +204,78 @@
       "source_sha256": "a323c86667647df78b85c3df4d468a6cb462bf28947aabf407b21ac081f6f0f2",
       "sha256": "cbf95c4017e0143770261994b66fbf14e6e8a87cb7dc36c3492324f2d667bbd9",
       "notes": "The existing additive aurora fades from 72% to 98% of the active view far clip using the shared cloud clipping group. It preserves the carrier, optical samples, appearance before fade, and all native aurora inputs."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "cbf95c4017e0143770261994b66fbf14e6e8a87cb7dc36c3492324f2d667bbd9",
+      "sha256": "42f204430673f5ad717ab6b8081f749275a542d78dfc46d5fb4a269332b6dbad",
+      "notes": "Independent native distance controls for the aurora and all four cloud styles. Zero retains the previous fades. Manual ranges extend the three procedural carriers and feather tiled boundaries. Moving block cloud lighting and sampling transforms use native object attributes with the same 7/5 optical samples."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "42f204430673f5ad717ab6b8081f749275a542d78dfc46d5fb4a269332b6dbad",
+      "sha256": "4d54706065dc346dde2c85a4d816dc76f3f20dc5db6ace35476f542bedb1e497",
+      "notes": "Native aurora motion follows the sky by default, with independent timeline playback, keyable phase in degrees, and optional day/night visibility. The original optical shader, drift radius, seed and distance fade are preserved."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "4d54706065dc346dde2c85a4d816dc76f3f20dc5db6ace35476f542bedb1e497",
+      "sha256": "60f4bdaaafa161c1bd426afb0736518995ec9b0fb9e673699fb6d47d019d1a92",
+      "notes": "Optional internal aurora flow adds height-dependent folds and moving brightness to the existing eight optical samples. Native controls expose signed speed, amplitude, spacing, shimmer, direction and keyable phase. Flow is off by default, independent of the original drift and sky clock."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "4d54706065dc346dde2c85a4d816dc76f3f20dc5db6ace35476f542bedb1e497",
+      "supersedes_sha256": "60f4bdaaafa161c1bd426afb0736518995ec9b0fb9e673699fb6d47d019d1a92",
+      "sha256": "1cb4e8e077d23aefb7eadf5d659cd0240c51543909325ac36e04ba11097f9864",
+      "notes": "A9 uses the A7 curtain with all eight original sampling coordinates, palette, drift and fade. An optional brightness envelope moves within the static light rays, driven by the existing aurora motion clock. The sole flow switch defaults to off. Explicit A8 upgrades bypass displacement and preserve existing keys."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "1cb4e8e077d23aefb7eadf5d659cd0240c51543909325ac36e04ba11097f9864",
+      "curtain_reference_sha256": "9c713a0141797a66f2d74cfed7127f2bf0ea333128861b08d3f8480596b3c645",
+      "sha256": "70e0606873a77b186c84ae7447d4390537ee2b6b288142908ed6ec1a671876a4",
+      "notes": "A12 restores the approved moving curtain. A packed displacement field offsets the original eight atlas samples by height. Native shape keys move the matching light filaments on the same clock. Flow defaults to off, with zero offsets and hidden filaments. Explicit upgrades retain the original sky, colors, controls and actions."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "70e0606873a77b186c84ae7447d4390537ee2b6b288142908ed6ec1a671876a4",
+      "sha256": "2738f7c378db09c4577f1b0667500288d946a675146815427f0bd9e606293b43",
+      "notes": "Independent orbit, curtain movement and beam controls use the original A12 shader nodes, material, atlas samples and filament mesh. Existing keyed flow switches retain their coupled behavior on explicit upgrade."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "2738f7c378db09c4577f1b0667500288d946a675146815427f0bd9e606293b43",
+      "sha256": "cf3921da1aaa556dd9822e36429635e509562e23d9b4c696e375dc3323e6a5b4",
+      "notes": "Join the native cloud light direction continuously at both sunset endpoints. Initialize the cloud, shadow and block-cloud extents to 2 x 2 and keep the central tiles for both layers. The full template meshes remain available for larger extents."
+    },
+    {
+      "path": "oxal_sky.blend",
+      "resource_version": "7",
+      "blender_version": "4.5.14 LTS",
+      "source_sha256": "cf3921da1aaa556dd9822e36429635e509562e23d9b4c696e375dc3323e6a5b4",
+      "sha256": "1edac28169fc4228d5cc2055ffa60a5118f686ea092b1d583a28f0bd11992a35",
+      "notes": "Kept the active scene, current sky collection and World, both cloud templates and the reloadable stars group with their native dependencies. Removed the development scene, unused archives and local packed-image paths. Existing resource identity, driver contracts and explicit upgrades are unchanged."
     }
   ],
-  "revised_sha256": "cbf95c4017e0143770261994b66fbf14e6e8a87cb7dc36c3492324f2d667bbd9",
+  "revised_sha256": "1edac28169fc4228d5cc2055ffa60a5118f686ea092b1d583a28f0bd11992a35",
+  "v7_aurora_radiance_contracts": [
+    "01bd8d43161e80c13916069ef70ddb38ea229dc7b9b2eb4e61db907a44322da1"
+  ],
   "revision_note": "v7 keeps the four cloud types, manual local-Y motion, square stars and the Milky Way. It extends the bundled native marshmallow, anime and aurora controls under the same compatible sky identity.",
   "v6_revision_note": "v6 sky asset: optimized 8-step 0-pow pre-baked single-quad 3D raymarched aurora at Z=420m (4 verts / 1 face, 1x overdraw, 261 nodes vs 624, daytime/off zero-cost culling, 06·11_极光随机种子, user-calibrated 1.0 defaults, 8-phase moon UV anti-bleed, deeper midnight sky)",
   "v7_effect_upgrade_contracts": [
@@ -235,5 +304,13 @@
       "ac3c9e417b95623e23d956b310ec139c817ffe8188eb1d1971280aa7d5e0a031",
       "7973f67a4d8f64a602dd4c1d39b8f2479cc1c520604e3e307286473f27896e08"
     ]
+  },
+  "world_playback": {
+    "path": "asset/sky/world_playback.blend",
+    "sha256": "b6be9f78bd0541691fbdec91d8d5fc1edc6f64578df1be339da3898d80b55d77",
+    "source": "oxal_sky.blend, private on-demand stars and short-arc OKLCH ramps",
+    "revision": 1,
+    "blender": "4.5.14",
+    "notes": "Packed linear RGB. A 129 x 1025 hue table, a 64^3 secondary star field and a 96^3 two-channel galaxy field. Three staggered tent filters keep slice changes outside the active support. Reconstruct view and time from native inputs. No saved scene, script, controller or animation."
   }
 }

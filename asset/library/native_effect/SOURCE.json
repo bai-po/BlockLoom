@@ -35,7 +35,7 @@
     },
     {
       "path": "projectile_native.blend",
-      "sha256": "74683f139502bcad0f694cf69c03d597f5305226e8201403fbdd37db8c3cf3ef",
+      "sha256": "689316ea2ac86b6a7b83fbe71ce75b4dc7575079115cc5ddf4378d68533d08be",
       "kind": "sanitized immutable native Mesh/Geometry Nodes/material data",
       "source_path": "local.31 projectile_effects214.py native-generated resource output; source Python remains QA only",
       "source_script_sha256": "22c11931d63324731c998753c45675d1e94e7033a562534a4fe13e0da6bd5e7e",
@@ -71,7 +71,7 @@
     },
     {
       "path": "rig_beacon.blend",
-      "sha256": "84ce1c2c10cf5f71e62e87bb95d2febc0f540c8925c7ab56f7fb68a62c8e595c",
+      "sha256": "6ee84c18ebd96f302e4c4bce783726053dc2e649d09c26c44b066af6d4570d1f",
       "kind": "sanitized immutable native armature, widgets, meshes, materials and simple drivers",
       "source_path": "local.31 actual Operator-generated native resource output; source Python remains QA only",
       "source_scripts_sha256": {
@@ -112,7 +112,7 @@
     },
     {
       "path": "book_native.blend",
-      "sha256": "4abef3b8811ef93d2071e9d53d980682c8278627ce1074d83eb419bf48428008",
+      "sha256": "283a87188c4e74ee4c7bcad1029819437371da99bd55bf34a42a394daae2a545",
       "kind": "sanitized immutable native armature, widgets, meshes, materials and simple drivers",
       "source_path": "local.31 actual Operator-generated native resource output; source Python remains QA only",
       "source_scripts_sha256": {
@@ -130,6 +130,12 @@
         "explicit immutable Object roles for independent book anchor, subrig and movable emitters",
         "Image and ImagePackedFile paths share portable bundled logical texture paths; embedded PNG bytes retained exactly"
       ]
+    },
+    {
+      "path": "v14_particles.blend",
+      "sha256": "4be0f42e2454240fc4a265f3771d4042cd284ffdbf126842f4e8c2f30d3e1a3c",
+      "source_sha256": "b8c1828112dac65f2024f66fca103973fe9705ea67fec7edcd6b1ef5ed528eb2",
+      "kind": "Native particle collections. Packed images use portable texture paths with unchanged pixel data."
     }
   ]
 }

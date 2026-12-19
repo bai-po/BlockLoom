@@ -6,7 +6,14 @@ import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, StringProperty
 from bpy.types import Context, Menu, Operator, PropertyGroup, Scene, UILayout
 
-from ..business.sky import sky_color, sky_inputs, sky_legacy
+from ..business.sky import (
+    sky_aurora_flow,
+    sky_color,
+    sky_inputs,
+    sky_legacy,
+    sky_motion,
+    sky_runtime,
+)
 from ..business.sky.sky import (
     MODERN_VERSIONS,
     RESOURCE_VERSION,
@@ -15,16 +22,22 @@ from ..business.sky.sky import (
     cloud_view_needs_upgrade,
     controller_for,
     root_for,
+    world_transition_available,
 )
 from ..business.sky.sky_modes import actual_structure
 from ..business.sky.sky_schema import (
-    BLOCKY_LAYER_PARAMETERS,
+    AURORA_MOTION_ITEMS,
+    AURORA_PATTERN_ITEMS,
+    CLOUD_FADE_KEYS,
+    DEFAULT_CLOUD_RANGE,
     NEUTRAL_COLOR,
+    OPTIONAL_PARAMETERS,
     V6_PARAMETERS,
     V7_PARAMETERS,
     param_native,
 )
 from ..business.sky.sky_state import SLOTS, VALUES, effective_values
+from ..business.sky.sky_visibility import REVISION as DISTANCE_REVISION
 from ..core.runtime import mutation_allowed
 from ..module import sky as sky_module
 from ..util.resources import VERSION
@@ -55,7 +68,7 @@ FIELDS: Final[dict[str, tuple[str, bool | int | float | str | tuple[float, ...]]
     "cloud_blocky_open": ("方块棉花糖云参数", False),
     "cloud_anime_open": ("动漫云参数", False),
     **{key: (caption, default) for key, (caption, default, _native) in (
-        V6_PARAMETERS | V7_PARAMETERS | BLOCKY_LAYER_PARAMETERS
+        V6_PARAMETERS | V7_PARAMETERS | OPTIONAL_PARAMETERS
     ).items()},
     "preset_keyframes": ("关键帧自动切换", False),
     "preset_slot": ("保存值", 1),
@@ -136,8 +149,8 @@ FIELDS: Final[dict[str, tuple[str, bool | int | float | str | tuple[float, ...]]
     "cloud_moving": ("自动云移动", False),
     "cloud_height": ("云高度", 50.0),
     "cloud_rotation": ("云旋转角度", 0.0),
-    "cloud_distance": ("云距离（N×N）", 4),
-    "cloud_shadow_distance": ("云阴影距离（N×N）", 4),
+    "cloud_distance": ("云距离（N×N）", DEFAULT_CLOUD_RANGE),
+    "cloud_shadow_distance": ("云阴影距离（N×N）", DEFAULT_CLOUD_RANGE),
     "cloud_speed": ("基础速度", 50.0),
     "cloud_speed_mode": ("速度模式", "SAME"),
     "cloud_offset": ("手动云位移", 0.0),
@@ -207,8 +220,22 @@ class _SkyUI(common.UI):
     def __init__(self, context, state, folds):
         super().__init__(context, state, FIELDS, SHORT, FULL)
         self.folds = folds
+        self.on_demand = False
 
     def prop(self, layout, name, *args, **kwargs):
+        if self.on_demand and name == "preset_keyframes":
+            active = getattr(self.context.scene, VALUES).preset_keyframes
+            _switch(layout, name, FIELDS[name][0], active, icon="KEYINGSET")
+            return
+        if self.on_demand and not getattr(self.context.scene, VALUES).preset_keyframes:
+            if name == "aurora_motion":
+                for _identifier, label, _hint, value in AURORA_MOTION_ITEMS:
+                    _switch(layout, f"{name}/{value}", label, self.state.aurora_motion == value)
+                return
+            if name in sky_runtime.SWITCHES or name == "aurora_flow_enabled":
+                label = kwargs.get("text", args[0] if args else FIELDS[name][0])
+                _switch(layout, name, label, getattr(self.state, name), icon=kwargs.get("icon", "NONE"))
+                return
         previous = self.state
         if name in {"preset_slot", "preset_keyframes", "cloud_distance", "cloud_shadow_distance"}:
             self.state = getattr(self.context.scene, VALUES)
@@ -233,10 +260,31 @@ class _SkyUI(common.UI):
         box.prop(self.folds, name, text=FIELDS[name][0], icon=icon, emboss=False)
         return box if getattr(self.folds, name) else None
 
+    def fade_distance(self, layout, key):
+        value = getattr(self.state, key)
+        label = "淡出距离（米）" if value > 0 else "淡出距离（0 默认）"
+        self.prop(layout, key, text=label)
+        if value <= 0:
+            return
+        space = self.context.space_data
+        region = getattr(space, "region_3d", None)
+        using_camera = getattr(region, "view_perspective", None) == "CAMERA"
+        camera = getattr(space, "camera", None) or cast(Scene, self.context.scene).camera
+        source = getattr(camera, "data", None) if using_camera else space
+        clip = getattr(source, "clip_end", None)
+        if clip is not None and value > clip:
+            view = "相机" if using_camera else "视图"
+            self.note(layout, f"超出{view}裁剪终点 {clip:g} 米", "INFO")
+
 
 def _action(layout, label, action, icon="NONE"):
     item = layout.operator("oxal_mc_studio.sky_command", text=label, icon=cast(Any, icon))
     item.action = action
+
+
+def _switch(layout, key, label, active, icon="NONE"):
+    item = layout.operator("oxal_mc_studio.sky_command", text=label, icon=cast(Any, icon), depress=bool(active))
+    item.action = "runtime/" + key
 
 
 def _mode(layout, label, mode, active: Any = False):
@@ -357,6 +405,66 @@ class OXALMCSTUDIO_MT_sky_cloud_type(Menu):
             item.mode = intent
 
 
+def _aurora_pattern(ui, layout, effective):
+    scene = ui.context.scene
+    index = sky_inputs.group_index(effective)
+    path = sky_inputs.path("aurora_pattern", index)
+    # Show only the four editable modes. Legacy curves remain live until the user changes mode.
+    cells = layout.column(align=True)
+    row = cells.row(align=True)
+    for identifier, label, _hint, code in AURORA_PATTERN_ITEMS[:4]:
+        if code == 2 and ui.units() < 12:
+            row = cells.row(align=True)
+        if ui.on_demand and not getattr(scene, VALUES).preset_keyframes:
+            _switch(row, f"aurora_pattern/{code}", label, effective.aurora_pattern == code)
+        else:
+            row.prop_enum(scene, path, identifier, text=label)
+    pattern = effective.aurora_pattern
+    if pattern == 4:
+        ui.note(layout, "沿用旧版联动关键帧，选择移动方式可分开控制。", "INFO")
+        ui.prop(layout, "aurora_flow_enabled", text="旧版本体流动与光束")
+    else:
+        ui.prop(layout, "aurora_beams", text="启用光束效果", toggle=True)
+    if pattern in (1, 3, 4):
+        ui.prop(layout, "aurora_speed", text="循环幅度")
+    if pattern in (2, 3):
+        ui.prop(layout, "aurora_fold_strength")
+
+
+def _aurora_controls(ui, atmosphere, effective, *, has_motion, has_flow, has_style, has_distances, hour):
+    aurora = ui.section(atmosphere, "aurora_open", "MOD_WAVE")
+    if aurora is None:
+        return
+    mode = effective.aurora_motion if has_motion else 0
+    switches = aurora.row(align=True)
+    ui.prop(switches, "aurora_enabled")
+    if mode:
+        ui.prop(switches, "aurora_follow_day")
+    if not effective.aurora_enabled:
+        return
+    ui.fields(aurora, "aurora_strength", "aurora_brightness", "aurora_blocky", "aurora_voxel_density")
+    if has_style:
+        ui.prop(aurora, "aurora_seed")
+        _aurora_pattern(ui, aurora, effective)
+    else:
+        ui.fields(aurora, "aurora_seed", "aurora_speed")
+    if has_motion and (not has_style or effective.aurora_pattern != 0):
+        ui.prop(aurora.row(align=True), "aurora_motion", text="", expand=True, slider=False)
+        if mode == 1:
+            ui.prop(aurora, "aurora_period")
+        if mode:
+            ui.prop(aurora, "aurora_phase", text="起始相位（°）" if mode == 1 else "极光相位（°）")
+    if mode and effective.aurora_follow_day and abs(hour % 24 - 12) <= effective.aurora_fade - 12:
+        ui.note(aurora, "当前极光已隐去，取消随昼夜显隐可预览。", "INFO")
+    if has_flow and not has_style:
+        ui.prop(aurora, "aurora_flow_enabled")
+    if not mode or effective.aurora_follow_day:
+        ui.fields(aurora, "aurora_fade", "aurora_transition")
+    if has_distances:
+        ui.fade_distance(aurora, "aurora_fade_distance")
+    ui.paired(aurora, ("aurora_color_bottom", "底色"), ("aurora_color_top", "顶色"))
+
+
 def _legacy_controls(box, ui, scene, controller, owner):
     standalone_v6 = bool(controller.get(V6_SOURCE))
     native_version = RESOURCE_VERSION if "10·24_云类型" in controller else "6"
@@ -394,9 +502,22 @@ def _legacy_controls(box, ui, scene, controller, owner):
         fields(ui.section(atmosphere, "stars_open", "WORLD"),
                ("stars_enabled", "stars_brightness", "stars_density", "stars_size"))
         if standalone_v6:
-            fields(ui.section(atmosphere, "aurora_open", "MOD_WAVE"),
-                   ("aurora_enabled", "aurora_strength", "aurora_brightness", "aurora_blocky", "aurora_voxel_density",
-                    "aurora_seed", "aurora_speed", "aurora_fade", "aurora_transition"))
+            aurora = ui.section(atmosphere, "aurora_open", "MOD_WAVE")
+            if aurora is not None:
+                switches = aurora.row(align=True)
+                fields(switches, ("aurora_enabled",))
+                if controller.get(param_native(controller, "aurora_motion"), 0):
+                    fields(switches, ("aurora_follow_day",))
+            fields(aurora,
+                   ("aurora_strength", "aurora_brightness", "aurora_blocky", "aurora_voxel_density",
+                    "aurora_seed", "aurora_motion", "aurora_period", "aurora_phase"))
+            if param_native(controller, "aurora_pattern") in controller:
+                fields(aurora, ("aurora_pattern", "aurora_speed", "aurora_fold_strength", "aurora_beams"))
+            else:
+                fields(aurora, ("aurora_speed", "aurora_flow_enabled"))
+            fields(aurora, ("aurora_fade", "aurora_transition", "aurora_fade_distance"))
+    if standalone_v6 and sky_legacy.input_path(owner, "original_fade_distance") is not None:
+        fields(ui.section(box, "cloud_open", "PARTICLES"), CLOUD_FADE_KEYS.values())
     fields(ui.section(box, "volume_open", "VOLUME_DATA"),
            ("fog_enabled", "fog_base", "fog_density", "fog_distance", "fog_transition"))
 
@@ -448,9 +569,26 @@ def draw(layout: UILayout, context: Context):
             or not controller.get(sky_color.CELESTIAL_MARKER)
         )
     )
+    has_distances = root is not None and DISTANCE_REVISION in root and controller is not None
+    can_manage = not needs_activation and not needs_upgrade and sky_runtime.available(root, controller)
+    ui.on_demand = can_manage and sky_runtime.managed(root)
     if needs_upgrade:
-        ui.note(box, f"检测到旧版天空或未启用完整色盘，可一键升级至最新 v{RESOURCE_VERSION}。", "INFO")
+        if (controller is not None and param_native(controller, "aurora_flow_enabled") in controller
+                and sky_aurora_flow.needs_upgrade(root)):
+            ui.note(box, "升级后可分别控制循环移动、本体移动和光束效果。", "INFO")
+        else:
+            ui.note(box, f"检测到旧版天空或未启用完整色盘，可一键升级至最新 v{RESOURCE_VERSION}。", "INFO")
         _action(box, f"一键升级到最新天空 (v{RESOURCE_VERSION})", "upgrade_sky", "FILE_REFRESH")
+    elif can_manage and world_transition_available(root):
+        _action(box, "优化 World 播放", "upgrade_sky", "FILE_REFRESH")
+    elif can_manage and root is not None and controller is not None:
+        playback = sky_motion.offer(root, controller)
+        if playback == "restore_motion":
+            _action(box, "恢复控制器原动作", playback, "LOOP_BACK")
+        elif playback:
+            if controller.animation_data and controller.animation_data.action:
+                ui.note(box, "分离天空控制器的变换，保留原动作，可恢复。", "INFO")
+            _action(box, "优化天空播放", playback, "MODIFIER")
     if root is not None and root.get(VERSION) not in MODERN_VERSIONS:
         ui.note(box, "旧版天空可继续调整基本参数。修复后可使用新版云模式。", "INFO")
         _mode(box, "修复已有 Beta 天空", "REPAIR")
@@ -475,9 +613,22 @@ def draw(layout: UILayout, context: Context):
                     box, status.message, "CHECKMARK" if status.succeeded else "ERROR"
                 )
     actions = box.row(align=True) if ui.wide() else box.column(align=True)
-    _action(actions, "自动辉光", "glow", "NODE_COMPOSITING")
+    _action(actions, "辉光", "glow", "NODE_COMPOSITING")
     _action(actions, "恢复默认", "reset", "LOOP_BACK")
     _action(box, "删除天空", "remove", "TRASH")
+    if can_manage:
+        modes = box.row(align=True) if ui.wide() else box.column(align=True)
+        _switch(modes, "policy/1", "按需加载", ui.on_demand)
+        _switch(modes, "policy/0", "完整加载", not ui.on_demand)
+        if not ui.on_demand:
+            hint = "关闭特效仍保留资源\n极光等开关可插帧"
+        elif state.preset_keyframes:
+            hint = "已开启预设自动切换\n暂时保留完整资源"
+        else:
+            hint = "关闭特效时释放资源\n极光等开关不能插帧"
+        info = box.row(align=True)
+        info.label(text="", icon="INFO")
+        ui.note(info.column(align=True), hint)
 
     library = box.box()
     library.label(text="天空预设库 · .oxalsky", icon="WORLD")
@@ -650,16 +801,12 @@ def draw(layout: UILayout, context: Context):
                     if milky_way is not None:
                         ui.prop(milky_way, "milky_way_enabled", text="启用")
                         ui.fields(milky_way, "milky_way_strength", "milky_way_density")
-            if has_atmosphere:
-                aurora = ui.section(atmosphere, "aurora_open", "MOD_WAVE")
-                if aurora is not None:
-                    ui.prop(aurora, "aurora_enabled")
-                    if effective.aurora_enabled:
-                        ui.fields(
-                            aurora, "aurora_strength", "aurora_brightness", "aurora_blocky", "aurora_voxel_density", "aurora_seed", "aurora_speed",
-                            "aurora_fade", "aurora_transition",
-                        )
-                        ui.paired(aurora, ("aurora_color_bottom", "底色"), ("aurora_color_top", "顶色"))
+        has_motion = controller is not None and param_native(controller, "aurora_motion") in controller
+        if has_atmosphere and (has_motion or not is_day):
+            has_flow = controller is not None and param_native(controller, "aurora_flow_enabled") in controller
+            has_style = controller is not None and param_native(controller, "aurora_pattern") in controller
+            _aurora_controls(ui, atmosphere, effective, has_motion=has_motion, has_style=has_style,
+                             has_flow=has_flow, has_distances=has_distances, hour=hour)
 
     eevee = scene.render.engine.startswith("BLENDER_EEVEE")
     volume = ui.section(box, "volume_open", "VOLUME_DATA")
@@ -721,6 +868,11 @@ def draw(layout: UILayout, context: Context):
         ui.prop(cloud, "cloud_offset", text="手动云位移 X" if has_cloud_styles else "手动云位移")
         if has_cloud_styles:
             ui.prop(cloud, "cloud_offset_y")
+        fade = CLOUD_FADE_KEYS[cloud_type]
+        if has_distances:
+            ui.fade_distance(cloud, fade)
+            if cloud_type in (0, 1) and getattr(effective, fade) > 400 * (applied.get("cloud_distance", DEFAULT_CLOUD_RANGE) - 1):
+                ui.note(cloud, "远景受云实体范围限制，可增大云 N×N 并应用。", "INFO")
         if cloud_type == 2:
             options = ui.section(cloud, "cloud_blocky_open", "CUBE")
             if options is not None:
@@ -734,6 +886,8 @@ def draw(layout: UILayout, context: Context):
             options = ui.section(cloud, "cloud_anime_open", "MOD_FLUIDSIM")
             if options is not None:
                 for name in ("anime_scale", "anime_distance", "anime_coverage", "anime_thickness", "anime_softness"):
+                    if name == "anime_distance" and has_distances and getattr(effective, fade) > 0:
+                        continue
                     ui.prop(options, name)
         else:
             lighting = ui.section(cloud, "cloud_lighting_open", "LIGHT_SUN")

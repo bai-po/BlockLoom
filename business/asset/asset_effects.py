@@ -183,13 +183,16 @@ def point_light(
     light.location.z = height
     physical = [
         obj
-        for obj in collection.objects
-        if obj.type == "MESH" and not obj.get("oxal_mc_studio_effect_geometry")
+        for obj in root.children_recursive
+        if obj in transaction.ids and obj.type == "MESH" and not obj.get("oxal_mc_studio_effect_geometry")
     ]
     if physical:
+        from .asset_light_links import SCOPE
+
         blockers = transaction.track(
             bpy.data.collections.new("OXAL emitter self-shadow exclusions")
         )
+        blockers[SCOPE] = 1
         for obj in physical:
             blockers.objects.link(obj)
             blockers.collection_objects[-1].light_linking.link_state = "EXCLUDE"

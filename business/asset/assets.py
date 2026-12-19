@@ -556,7 +556,9 @@ def _build(transaction, scene, collection, root, identifier, options):
     material_for = _material_factory(transaction,scene,pack_digest=pack_digest,pbr_format=_pbr_format(scene,options))
     handled = context == "world" and bool(options.get("special",False)) and not options.get("_native_variant") and asset_extensions.build_entry(transaction,scene,collection,root,identifier,options,material_for)
     if handled:
-        descriptors,state = [],{}
+        descriptors, state = [], {}
+        if identifier in {"minecraft:icicle", "minecraft:pointed_dripstone"}:
+            _, state = catalog.plan(identifier, state=options.get("state"))
     else:
         descriptors,state = catalog.plan(identifier,state=options.get("state"),shape=int(options.get("shape",0)),
                                          special=bool(options.get("special",False)),complete=bool(options.get("complete_structure",True)),context=context)
@@ -567,6 +569,36 @@ def _build(transaction, scene, collection, root, identifier, options):
             raise ValueError("该资源不包含可见模型")
         if options.get("special",False) and asset_authored.world_model(transaction,collection,root,identifier,material_for):
             descriptors = []
+    # A plain block uses a mesh as its persistent animation target. Keep the
+    # number of objects stable as leaves, petals or upper halves come and go.
+    extended_piston = (
+        identifier in {"minecraft:piston", "minecraft:sticky_piston"}
+        and state.get("extended") == "true" and options.get("complete_structure", True)
+    )
+    wall = (context == "world" and identifier.endswith("_wall") and options.get("special")
+            and not options.get("_wall_rails") and not options.get("_native_variant"))
+    if wall:
+        # One post and two possible arms per side share a single material.
+        descriptors = [part["apply"] for part in catalog.read(catalog.resource(identifier, "blockstates"))["multipart"]]
+    if (context == "world" and (catalog.joined_block(identifier) or extended_piston)
+            and not options.get("special") and not options.get("_split_stage_parts")):
+        if extended_piston:
+            # The vanilla extended model only describes the base. The moving
+            # head lives one block further along the same placement axis.
+            direction = {"north": (0, 0, -1), "south": (0, 0, 1), "west": (-1, 0, 0),
+                         "east": (1, 0, 0), "up": (0, 1, 0), "down": (0, -1, 0)}
+            name = "piston_head_sticky" if identifier.endswith("sticky_piston") else "piston_head"
+            head = {**descriptors[0], "model": "minecraft:block/" + name, "_oxal_offset": direction[state["facing"]]}
+            descriptors = [*descriptors, head]
+        parts = [
+            (catalog.model(d["model"]), lambda key, tint, desc=d, *, slot: material_for(key, tint, desc, slot=slot), d)
+            for d in descriptors
+        ]
+        obj = geometry.element_group(transaction, root.name + " 0", parts)
+        collection.objects.link(obj)
+        obj.parent = root
+        obj["oxal_mc_studio_structure_part"] = ""
+        descriptors = []
     for number, descriptor in enumerate(descriptors):
         if "_oxal_painting" in descriptor:
             asset_states.painting_geometry(transaction,collection,root,descriptor["_oxal_painting"],material_for)
@@ -647,6 +679,14 @@ def _build(transaction, scene, collection, root, identifier, options):
                     center[2] = 0. if state["face"] == "floor" else 1.
                 mesh.transform(Matrix.Translation(tuple(-coordinate for coordinate in center)))
             obj["oxal_mc_studio_structure_part"] = descriptor.get("_oxal_structure_part", "")
+            if wall:
+                obj["oxal_mc_studio_native_state"] = number
+            if context == "world":
+                from . import asset_components
+
+                role = asset_components.model_role(identifier, number)
+                if role:
+                    obj.data[asset_components.ROLE] = role
         else:
             item_definition = catalog.read(catalog.resource(catalog.item_identifier(identifier), "items"))[
                 "model"
@@ -667,6 +707,8 @@ def _build(transaction, scene, collection, root, identifier, options):
                     {**special_descriptor,"_oxal_state":state,"_oxal_pack_digest":pack_digest,"_oxal_rig_enabled":bool(options.get("special",False))},
                     material_for,
                 )
+    if context == "world" and identifier == "minecraft:bell":
+        asset_special.add_bell(transaction, collection, root, material_for, animated=options.get("special", False))
     root["oxal_mc_studio_block_state"] = json.dumps(state, ensure_ascii=False)
     root["oxal_mc_studio_shape"] = int(options.get("shape", 0))
     root["oxal_mc_studio_special"] = bool(options.get("special", False))
@@ -719,7 +761,17 @@ def _plain_item_body(transaction, root):
         raise ValueError("静态资产包含来源不明的部件")
     pivots = [obj for obj in parts if obj.type == "EMPTY"]
     if pivots or any(obj.parent != root for obj in meshes):
+        from ...util.ownership import explicit_scene_ids
+
         users = bpy.data.user_map(subset=pivots) if pivots else {}
+        # 4.5 also lists ordinary Scene membership. Only an explicitly
+        # referenced pivot must keep its object identity in a fresh import.
+        scenes = tuple(root.users_scene)
+        if len(scenes) == 1 and any(scenes[0] in ids for ids in users.values()):
+            refs = explicit_scene_ids(scenes[0], root=root)
+            for pivot in pivots:
+                if pivot not in refs and pivot.users_scene == scenes:
+                    users.get(pivot, set()).discard(scenes[0])
         for pivot in pivots:
             allowed = {root, *pivot.children, *pivot.users_collection}
             if users.get(pivot, set()) - allowed:
@@ -733,7 +785,10 @@ def _plain_item_body(transaction, root):
             return transforms[obj]
         for obj in meshes:
             transform(obj)
+        from .asset_components import record_pivot
+
         for obj in meshes:
+            record_pivot(root, obj, transforms[obj])
             obj.parent = root
             obj.matrix_parent_inverse = Matrix.Identity(4)
             obj.matrix_basis = transforms[obj]
@@ -930,15 +985,10 @@ def _import_slot(scene, options, identifier, label, categories=()):
         root["oxal_mc_studio_presentation_context"] = "slot"
         root["oxal_mc_studio_geometry_kind"] = "BLOCK" if catalog.resource(identifier,"blockstates").is_file() else "ITEM"
         _intrinsic_glint(transaction, root)
-        change = inventory_slots.bind_source(transaction,root,options["inventory_target"],quantity=int(options.get("quantity",1)),replace=bool(options.get("replace",False)),gui_representation=gui,held_representation=held)
-        from .asset_removal import plan as removal_plan
-        displaced = [removal_plan(scene,old) for old in change.previous]
+        change = inventory_slots.bind_source(transaction,root,options["inventory_target"],quantity=int(options.get("quantity",1)),replace=options.get("replace",False),gui_representation=gui,held_representation=held)
         _stamp(transaction,root)
-        transaction.commit(root)
         change.finalize()
-        from .asset_removal import remove as remove_displaced
-        for old in displaced:
-            remove_displaced(scene,old)
+        transaction.commit(root)
     return {"message":"已导入所选物品栏格子："+label,"instance_id":root[INSTANCE]}
 
 
@@ -1061,18 +1111,13 @@ def image_asset(scene, options):
                 body.parent = held
                 body["oxal_mc_studio_representation"] = "HELD"
                 held.matrix_basis = slot_transform(proxy,"firstperson_lefthand" if slot_target.handedness == "LEFT" else "firstperson_righthand",visual_profile=kind)
-            change = inventory_slots.bind_source(transaction,root,options["inventory_target"],quantity=int(options.get("quantity",1)),replace=bool(options.get("replace",False)),gui_representation=gui,held_representation=held)
-        from .asset_removal import plan as removal_plan
-        displaced = [removal_plan(scene,old) for old in change.previous] if change else []
+            change = inventory_slots.bind_source(transaction,root,options["inventory_target"],quantity=int(options.get("quantity",1)),replace=options.get("replace",False),gui_representation=gui,held_representation=held)
         _stamp(transaction, root)
         if bpy.context.mode == "OBJECT" and destination != "SLOT":
             _activate(scene, root, transaction=transaction)
-        transaction.commit(root)
         if change:
             change.finalize()
-            from .asset_removal import remove as remove_displaced
-            for old in displaced:
-                remove_displaced(scene,old)
+        transaction.commit(root)
     return {"message": "已导入图片资产：" + path.name, "instance_id": root[INSTANCE]}
 
 
@@ -1610,6 +1655,12 @@ def apply_pack(scene, options, restore=False):
             transaction.domains.setdefault(creature, [])
             previous = creature.get(creature_packs.PACK, "")
             selected = "" if restore else digest
+            from . import creature_skins
+            if selected and options.get("require_creature_match"):
+                keys = {node[creature_packs.KEY] for node in creature_packs.bindings(creature)[1]}
+                if not any(texture_pack_path(selected, key).is_file() for key in keys):
+                    raise ValueError("材质包中没有当前生物的贴图，已保留原搭配")
+            creature_skins.reset(creature, transaction.on_rollback)
             creature_packs.replace(creature, selected, transaction.track,
                                    rollback=transaction.on_rollback, scene=scene)
             transaction.on_rollback(lambda c=creature, old=previous: c.__setitem__(creature_packs.PACK, old))
@@ -1828,8 +1879,11 @@ def enchant(scene, options, remove=False):
 
 def _rebuild_target(scene, root):
     from .asset_collections import is_library_group
+    from .asset_light_links import legacy_exclusions
 
-    collections = tuple(root.users_collection)
+    groups = {group for member in members(root) for group in member.users_collection}
+    legacy = legacy_exclusions(scene, groups)
+    collections = tuple(group for group in root.users_collection if group not in legacy)
     if len(collections) != 1:
         raise ValueError("资产根链接到其它合集，未重建")
     collection = collections[0]
@@ -1853,7 +1907,8 @@ def _rebuild_target(scene, root):
             if obj.get("oxal_mc_studio_display_host") != root and not (obj.parent == root and obj.get("oxal_mc_studio_display_target") == root[INSTANCE]):
                 raise ValueError("独立子资产绑定关系无法核验，未重建")
     for obj in children:
-        if any(not owns(root, owner) and not (shared_group and owner == collection) for owner in obj.users_collection):
+        if any(owner not in legacy and not owns(root, owner) and not (shared_group and owner == collection)
+               for owner in obj.users_collection):
             raise ValueError("资产部件链接到用户合集，未覆盖")
         if obj.type == "MESH" and (obj.data.shape_keys or (obj.data.animation_data and (obj.data.animation_data.action or obj.data.animation_data.nla_tracks))):
             raise ValueError("资产网格含用户拓扑动画，保留现状，未重建")
@@ -1896,16 +1951,10 @@ def read_variant(root):
 
     rig = control_rig(root)
     if rig is not None:
-        for spec in json.loads(rig.get("oxal_mc_studio_state_controls", "[]")):
-            prop = spec["property"]
-            key = prop.removeprefix("状态 · ")
-            values = spec.get("values", ())
-            if not prop.startswith("状态 · ") or key not in state or not values:
-                continue
-            pose = rig.pose.bones.get(spec.get("bone", "控制 · " + spec["label"]))
-            if pose is not None and all(isinstance(value, str) for value in values):
-                index = min(len(values) - 1, max(0, math.floor(pose.location.x / .35 * (len(values)-1) + .5)))
-                state[key] = values[index]
+        for _, fields in asset_states.variant_controls(rig):
+            state.update((key, value) for key, value in fields.items() if key in state)
+    elif "half" in state and (side := asset_states.plain_half(root)):
+        state["half"] = side
     potion_rows = json.loads(root.get("oxal_mc_studio_potion_definitions", "[]"))
     potion_index = max(0, min(len(potion_rows) - 1, round(float(root.get("药水种类", 0)))))
     return {
@@ -1934,6 +1983,9 @@ def execute(scene_uid: int, options):
                   "CREATURE_UPGRADE", "CREATURE_FACE_REPAIR", "CREATURE_EYE_EMISSION"}:
         from . import creatures
         return creatures.edit(scene, options)
+    if isinstance(action, str) and action.startswith("MOB_SKIN_"):
+        from .creature_skins import execute as skin_execute
+        return skin_execute(scene, options)
     if action == "CREATURE_IMPORT":
         from . import creatures
         return creatures.load(scene, options)
@@ -2013,8 +2065,9 @@ def execute(scene_uid: int, options):
         digest = options.get("digest", "")
         if digest and digest not in {pack["digest"] for pack in packs()}:
             raise ValueError("材质包未在库中")
+        pbr_format = _pbr_format(scene, options)
         scene["oxal_mc_studio_future_pack"] = digest
-        scene["oxal_mc_studio_pbr_format"] = _pbr_format(scene, options)
+        scene["oxal_mc_studio_pbr_format"] = pbr_format
         return {"message": "后续导入：" + ("所选材质包" if digest else "原版贴图")}
     if action == "PBR_UPGRADE":
         return upgrade_pbr(scene, options)
@@ -2152,4 +2205,8 @@ def execute(scene_uid: int, options):
         from .asset_camera_facing import upgrade
 
         return upgrade(find_root(scene, str(options.get("instance", ""))))
+    if action == "PARTICLE_OUTLINE_REPAIR":
+        from .asset_particle_color import repair_outline
+
+        return repair_outline(scene, find_root(scene, str(options.get("instance", ""))))
     raise ValueError("未知资产操作")

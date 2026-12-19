@@ -327,7 +327,7 @@ def driver_contract(root):
     return json.dumps(records, ensure_ascii=False, sort_keys=True)
 
 
-def build(transaction, scene, collection, root, identifier):
+def build(transaction, scene, collection, root, identifier, *, follow_lid=True):
     """Compile freshly-created part objects to an original-form native rig."""
     ensure_mutation_allowed()
     if root.get("oxal_mc_studio_native_prefab"):
@@ -395,6 +395,14 @@ def build(transaction, scene, collection, root, identifier):
             for child in parts:
                 if parents[child] == part:
                     bones[names[child]].parent = manual
+        if follow_lid and "箱盖限角检查" in root:
+            # chest_motion gives the lid and latch the same hinge and automatic
+            # rotation. Inherit that rotation once, then any manual lid motion.
+            # Keep the latch's own local channels and the original binding names.
+            for lid, lock in (("箱盖", "锁扣"), ("载物_lid", "载物_lock")):
+                latch = bones.get("手动 · " + lock)
+                if latch is not None:
+                    latch.parent = bones["手动 · " + lid]
         if identifier.split(":")[-1] == "armor_stand":
             for name in ("head", "left_arm", "right_arm", "left_body_stick", "right_body_stick", "shoulder_stick"):
                 if name in bones:
@@ -441,9 +449,15 @@ def build(transaction, scene, collection, root, identifier):
     internal = root.data.collections.new("内部机构（隐藏）")
     internal.is_visible = False
     shapes = {kind: _shape(transaction, kind) for kind in ("root", "joint", "slider", "rail")}
+    dormant = {
+        prefix + spec["label"] for spec in json.loads(root.get("oxal_mc_studio_state_controls", "[]"))
+        if spec.get("dormant") for prefix in ("控制 · ", "标尺 · ")
+    }
     for bone in tuple(root.data.bones):
         visible = bone.name in {"总控制", "绳索显示"} or bone.name.startswith(("手动 · ", "控制 · ", "标尺 · ", "绑定 · ", "展示 · "))
-        if "lock" in bone.name or "锁扣" in bone.name or bone.name in {"手动 · banner_pole", "手动 · banner_bar"}:
+        # Only the manual latch joints are internal. "locked" is a user-facing
+        # repeater rail and must keep its widget and original animation path.
+        if bone.name in dormant or bone.name in {"手动 · 锁扣", "手动 · 载物_lock", "手动 · banner_pole", "手动 · banner_bar"}:
             visible = False
         if identifier.split(":")[-1] == "enchanting_table" and bone.name.startswith("手动 · ") and bone.name not in {"手动 · 翻页一", "手动 · 翻页二"}:
             visible = False

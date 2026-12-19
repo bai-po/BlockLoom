@@ -5,20 +5,24 @@
   "derived_schema": 2,
   "derived": [
     {
+      "path": "oxal_baipo_mc_body_2_4_19.blend",
+      "sha256": "e97b57b62f595f1db132c2817e00bfdb04931bdcf070448a3596ef8d9e9f47c2"
+    },
+    {
       "path": "oxal_baipo_mc_body_2_4_18.blend",
-      "sha256": "dacb8d5accf67154a4b98c49a2f7f7a45c91d887f5d90de383c25fae1f90df15"
+      "sha256": "4e09b95407b227fb6255a217e7d1f78d907c1595350466bc1441cf4ea20e571c"
     },
     {
       "path": "oxal_baipo_mc_body_2_4_17.blend",
-      "sha256": "015439c61e0b7cc2f06f93fde9d8566a58b66e1bd533c421d62dc73350c61e7b"
+      "sha256": "f10b9ae18c81166ca701fd54cb5816258833bcf4b1a9336ff066424829cae145"
     },
     {
       "path": "oxal_armor_parts_2_4_17.blend",
-      "sha256": "6f102a726f9e4415bf0df4eb83ce136a0d66c89db60a8b2ace8caf861b7cf48c"
+      "sha256": "8da7dd8eb7ee8de4408cc38136a1486c5fc1c20e3ac957d4d6181beaf6dd7009"
     },
     {
       "path": "oxal_baipo_mc_body_2_4_14.blend",
-      "sha256": "8c583049976140c4122d554e596b09f8c3107a7a7b8f13da513593f95cdbbd8e"
+      "sha256": "bdfa54abc6ef7a6a528bcafe67cecca340cf24831cff95bdc4501c0a26d7f4be"
     },
     {
       "path": "baipo_native_ankles.blend",
@@ -26,43 +30,43 @@
     },
     {
       "path": "oxal_baipo_mc_body_2_4_13.blend",
-      "sha256": "dcb82aed8cd9047b894af88586cf91484162e4ae5d6dd665a231cc79544110c8"
+      "sha256": "451a73840079064a7b72fb3ccbc71186b454336ef597332692f0d58cbcf89c41"
     },
     {
       "path": "oxal_baipo_mc_body_2_4_12.blend",
-      "sha256": "414d7830b440509f0a29a8a24e5fecff67a7603c4bd48f5c5be403d240c56c34"
+      "sha256": "349f810338f8d9e74e6ad9b681c1699ccf75102208ed85e474b3836e430be6df"
     },
     {
       "path": "oxal_baipo_mc_body_2_4_11.blend",
-      "sha256": "0f28cf4fb1d21eb91d82814124ae95388ef16081502ba8cefc64c8c62cd08921"
+      "sha256": "8ac62bf205548dfbd328029e9d6d522bf8adf9add5e3ee5855f1196bca3a2d3a"
     },
     {
       "path": "oxal_baipo_mc_body_2_4_10.blend",
-      "sha256": "1f53f626233a92f498d5e7cc176362b69344d4f2c923a3aafd6a63df319c19ac"
+      "sha256": "17fcf868703efdce5afbe79756700c6bfbd3d7f38c6e026f804e174b613e71d7"
     },
     {
       "path": "oxal_baipo_mc_body_2_4_9.blend",
-      "sha256": "d9000b158ac47e1642858e206456e3fd550b368d5167111caed6bbe37a797b60"
+      "sha256": "9a8708adb4d0e6bcf331302a47aa1212e18e59490f4f9215ec90d38c095c630f"
     },
     {
       "path": "oxal_baipo_mc_body_2_4_8.blend",
-      "sha256": "449aa4a9c0956c03d755f35620bebb80878ad07ef5e118c15ca8234577d1f797"
+      "sha256": "55cf75606adb7996baae76b5bef4da679e2c1c96e3a50f91194db0a71a590ca8"
     },
     {
       "path": "oxal_baipo_mc_body_2_4_7.blend",
-      "sha256": "c5f37d8b0a31947a85bbd309e8606b3c617f85747144913c9de3b0503b0a7a08"
+      "sha256": "e148c746ac881a61f969e2857471b44f1e1872f23b1367ab75fee79b38f9c59c"
     },
     {
       "path": "legacy/oxal_baipo_mc_body_2_4_6.blend",
-      "sha256": "1c02002e0ff0bd09df218a4469f5620cd951c75d200b695b7204ff01af5aff68"
+      "sha256": "fb7ae67e8b6b4f11df3be577b812714e290ea822db7d606bb4699b69003302ae"
     },
     {
       "path": "legacy/oxal_baipo_mc_body_2_4_5.blend",
-      "sha256": "6f71d8f626e836fc6a2c4cc6078b1339657516f02da16d472ea17ee28c2eef15"
+      "sha256": "a018daa7c86ad59bc46cab53a7c3b69f7a68ed3ea597be3b6475a7bd3b90f52a"
     },
     {
       "path": "oxal_armor_parts_2_4_2.blend",
-      "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+      "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
     }
   ],
   "armor_bindings": "Per-instance versioned native Armature; original source object names, parenting, transforms, mesh weights and binding retained.",
@@ -94,7 +98,10 @@
       "2.4.15",
       "2.4.16",
       "2.4.17",
-      "2.4.18"
+      "2.4.18",
+      "2.4.19",
+      "2.4.20",
+      "2.4.21"
     ],
     "deduplication": "One byte-identical objects table serves model versions 2.4.2 through 2.4.7; original descriptor Git paths and hashes are retained in its sources list. The distinct 2.4.0 declaration remains under legacy/."
   },
@@ -105,7 +112,7 @@
     "source_path": "oxal_mc_studio/models/oxal_baipo_mc_model.blend",
     "sha256": "6b727592d2228d2122ee4c20f239f83b6cb11f3605c1c2e0307c236cec27288e"
   },
-  "model_version": "2.4.18",
+  "model_version": "2.4.21",
   "current_source": {
     "path": "白珀-人模V2.4.17.blend",
     "sha256": "8b74b10f8a5c1e03aa6bff86a2acd10f1ce4c080baf98c549e1d6fb3216cfb78",
@@ -119,11 +126,11 @@
     "2.4.0": {
       "body": {
         "path": "legacy/oxal_baipo_mc_body.blend",
-        "sha256": "55dad0bd113023da9ca74b7e0ecf9bd8968e4cea4e929c090cea3516b88e7231"
+        "sha256": "2e4a726c54c0865f341f78ef7dd4dabc55f28b4a34f3be777ce9411f5445cb70"
       },
       "armor": {
         "path": "legacy/oxal_armor_parts.blend",
-        "sha256": "1f70c5e9809a69ed32d89a8aa3886735804b4c74b56a1e97bc434b77ece15256"
+        "sha256": "386fe2aeed994e4df18986c729fa9ff666e8cd75fb5f3cb84e366011172c0065"
       },
       "armor_bindings": {
         "path": "legacy/ARMOR.json",
@@ -137,11 +144,11 @@
     "2.4.2": {
       "body": {
         "path": "legacy/oxal_baipo_mc_body_2_4_2.blend",
-        "sha256": "60db7cc353a90d32dea3dff9177882e4dc7056bfce2aaa8f8289f1d060377503"
+        "sha256": "93b82efb12ff342223d01f9b722d6ab84b88763e1c6510f7c66527ee502d0582"
       },
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -159,11 +166,11 @@
     "2.4.3": {
       "body": {
         "path": "legacy/oxal_baipo_mc_body_2_4_3.blend",
-        "sha256": "3414dcd1698f5c075328d39564cb843d15bd9d9184b2f54b7b868e935be72e28"
+        "sha256": "c459031d5f664cf6767a6c273b2746e2d6e7839d948a253af26c035c90ca62e1"
       },
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -199,11 +206,11 @@
     "2.4.4": {
       "body": {
         "path": "legacy/oxal_baipo_mc_body_2_4_4.blend",
-        "sha256": "1308f164c6218ef28fedff25c779ec57da01907cb4f53c087308b95057433764"
+        "sha256": "0104a38664c1e27ce41f3874bbdfc417f2c694f53500da1f463b45168d03b473"
       },
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -421,11 +428,11 @@
     "2.4.5": {
       "body": {
         "path": "legacy/oxal_baipo_mc_body_2_4_5.blend",
-        "sha256": "6f71d8f626e836fc6a2c4cc6078b1339657516f02da16d472ea17ee28c2eef15"
+        "sha256": "a018daa7c86ad59bc46cab53a7c3b69f7a68ed3ea597be3b6475a7bd3b90f52a"
       },
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -643,11 +650,11 @@
     "2.4.6": {
       "body": {
         "path": "legacy/oxal_baipo_mc_body_2_4_6.blend",
-        "sha256": "1c02002e0ff0bd09df218a4469f5620cd951c75d200b695b7204ff01af5aff68"
+        "sha256": "fb7ae67e8b6b4f11df3be577b812714e290ea822db7d606bb4699b69003302ae"
       },
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -1178,11 +1185,11 @@
     "2.4.7": {
       "body": {
         "path": "oxal_baipo_mc_body_2_4_7.blend",
-        "sha256": "c5f37d8b0a31947a85bbd309e8606b3c617f85747144913c9de3b0503b0a7a08"
+        "sha256": "e148c746ac881a61f969e2857471b44f1e1872f23b1367ab75fee79b38f9c59c"
       },
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -1428,7 +1435,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_8.blend",
-        "sha256": "449aa4a9c0956c03d755f35620bebb80878ad07ef5e118c15ca8234577d1f797"
+        "sha256": "55cf75606adb7996baae76b5bef4da679e2c1c96e3a50f91194db0a71a590ca8"
       },
       "source_version": "2.4.7",
       "coordinate_system": "native armature local",
@@ -1455,7 +1462,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -1509,7 +1516,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_9.blend",
-        "sha256": "d9000b158ac47e1642858e206456e3fd550b368d5167111caed6bbe37a797b60"
+        "sha256": "9a8708adb4d0e6bcf331302a47aa1212e18e59490f4f9215ec90d38c095c630f"
       },
       "source_version": "2.4.8",
       "coordinate_system": "native armature local",
@@ -1536,7 +1543,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -1590,7 +1597,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_10.blend",
-        "sha256": "1f53f626233a92f498d5e7cc176362b69344d4f2c923a3aafd6a63df319c19ac"
+        "sha256": "17fcf868703efdce5afbe79756700c6bfbd3d7f38c6e026f804e174b613e71d7"
       },
       "source_version": "2.4.9",
       "coordinate_system": "native armature local",
@@ -1617,7 +1624,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -1672,7 +1679,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_11.blend",
-        "sha256": "0f28cf4fb1d21eb91d82814124ae95388ef16081502ba8cefc64c8c62cd08921"
+        "sha256": "8ac62bf205548dfbd328029e9d6d522bf8adf9add5e3ee5855f1196bca3a2d3a"
       },
       "source_version": "2.4.9",
       "coordinate_system": "native armature local",
@@ -1699,7 +1706,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -1754,7 +1761,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_12.blend",
-        "sha256": "414d7830b440509f0a29a8a24e5fecff67a7603c4bd48f5c5be403d240c56c34"
+        "sha256": "349f810338f8d9e74e6ad9b681c1699ccf75102208ed85e474b3836e430be6df"
       },
       "source_version": "2.4.11",
       "coordinate_system": "native armature local",
@@ -1781,7 +1788,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -1836,7 +1843,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_13.blend",
-        "sha256": "dcb82aed8cd9047b894af88586cf91484162e4ae5d6dd665a231cc79544110c8"
+        "sha256": "451a73840079064a7b72fb3ccbc71186b454336ef597332692f0d58cbcf89c41"
       },
       "source_version": "2.4.12",
       "coordinate_system": "native armature local",
@@ -1863,7 +1870,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -1918,7 +1925,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_14.blend",
-        "sha256": "8c583049976140c4122d554e596b09f8c3107a7a7b8f13da513593f95cdbbd8e"
+        "sha256": "bdfa54abc6ef7a6a528bcafe67cecca340cf24831cff95bdc4501c0a26d7f4be"
       },
       "source_version": "2.4.13",
       "coordinate_system": "native armature local",
@@ -1945,7 +1952,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -2000,7 +2007,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_14.blend",
-        "sha256": "8c583049976140c4122d554e596b09f8c3107a7a7b8f13da513593f95cdbbd8e"
+        "sha256": "bdfa54abc6ef7a6a528bcafe67cecca340cf24831cff95bdc4501c0a26d7f4be"
       },
       "source_version": "2.4.14",
       "coordinate_system": "native armature local",
@@ -2027,7 +2034,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -2082,7 +2089,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_14.blend",
-        "sha256": "8c583049976140c4122d554e596b09f8c3107a7a7b8f13da513593f95cdbbd8e"
+        "sha256": "bdfa54abc6ef7a6a528bcafe67cecca340cf24831cff95bdc4501c0a26d7f4be"
       },
       "source_version": "2.4.14",
       "coordinate_system": "native armature local",
@@ -2109,7 +2116,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_2.blend",
-        "sha256": "0adc9c0de6967e367fe3178839bee0873ad0aa825d89f9bd089fc671e9a2d00b"
+        "sha256": "3e80322a56f795a8da4551177de489496410293dda52ac34c84e54dd094a139d"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_2.json",
@@ -2164,7 +2171,7 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_17.blend",
-        "sha256": "015439c61e0b7cc2f06f93fde9d8566a58b66e1bd533c421d62dc73350c61e7b"
+        "sha256": "f10b9ae18c81166ca701fd54cb5816258833bcf4b1a9336ff066424829cae145"
       },
       "source_version": "2.4.17",
       "coordinate_system": "native armature local",
@@ -2191,7 +2198,7 @@
       ],
       "armor": {
         "path": "oxal_armor_parts_2_4_17.blend",
-        "sha256": "6f102a726f9e4415bf0df4eb83ce136a0d66c89db60a8b2ace8caf861b7cf48c"
+        "sha256": "8da7dd8eb7ee8de4408cc38136a1486c5fc1c20e3ac957d4d6181beaf6dd7009"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_17.json",
@@ -2248,13 +2255,13 @@
       },
       "body": {
         "path": "oxal_baipo_mc_body_2_4_18.blend",
-        "sha256": "dacb8d5accf67154a4b98c49a2f7f7a45c91d887f5d90de383c25fae1f90df15"
+        "sha256": "4e09b95407b227fb6255a217e7d1f78d907c1595350466bc1441cf4ea20e571c"
       },
       "controls_added": ["双眼 · 眨眼"],
       "blink": "Local negative Z closes both lids. Increasing closure attenuates positive single-lid opening, and zero closure preserves existing single-lid poses and animation.",
       "armor": {
         "path": "oxal_armor_parts_2_4_17.blend",
-        "sha256": "6f102a726f9e4415bf0df4eb83ce136a0d66c89db60a8b2ace8caf861b7cf48c"
+        "sha256": "8da7dd8eb7ee8de4408cc38136a1486c5fc1c20e3ac957d4d6181beaf6dd7009"
       },
       "armor_bindings": {
         "path": "ARMOR_2_4_17.json",
@@ -2265,6 +2272,87 @@
         "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
       },
       "layer_tree_contract": "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"
+    },
+    "2.4.19": {
+      "source_version": "2.4.18",
+      "source": {
+        "path": "oxal_baipo_mc_body_2_4_18.blend",
+        "sha256": "dacb8d5accf67154a4b98c49a2f7f7a45c91d887f5d90de383c25fae1f90df15"
+      },
+      "body": {
+        "path": "oxal_baipo_mc_body_2_4_19.blend",
+        "sha256": "e97b57b62f595f1db132c2817e00bfdb04931bdcf070448a3596ef8d9e9f47c2"
+      },
+      "hidden_bones_added": ["L.手端IK", "R.手端IK"],
+      "arm_controls": "Each arm controller draws its original shape at a non-deforming child of the wrist. Original bone names, input channels, IK targets, constraints and drivers are unchanged.",
+      "armor": {
+        "path": "oxal_armor_parts_2_4_17.blend",
+        "sha256": "8da7dd8eb7ee8de4408cc38136a1486c5fc1c20e3ac957d4d6181beaf6dd7009"
+      },
+      "armor_bindings": {
+        "path": "ARMOR_2_4_17.json",
+        "sha256": "783b1882cdc0394f6d032c096da68f8aacf0e8b7d535345e62fb94df525ab37c"
+      },
+      "layer_resolution": {
+        "path": "LAYER_RESOLUTION_UNIFIED.json",
+        "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
+      },
+      "layer_tree_contract": "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265"
+    },
+    "2.4.20": {
+      "source_version": "2.4.19",
+      "source": {
+        "path": "oxal_baipo_mc_body_2_4_19.blend",
+        "sha256": "3660dc6da47deeb6ec6865c953d847dc8e5efa0bccd5cf05965a183fa9837baa"
+      },
+      "body": {
+        "path": "oxal_baipo_mc_body_2_4_19.blend",
+        "sha256": "e97b57b62f595f1db132c2817e00bfdb04931bdcf070448a3596ef8d9e9f47c2"
+      },
+      "armor": {
+        "path": "oxal_armor_parts_2_4_17.blend",
+        "sha256": "8da7dd8eb7ee8de4408cc38136a1486c5fc1c20e3ac957d4d6181beaf6dd7009"
+      },
+      "armor_bindings": {
+        "path": "ARMOR_2_4_17.json",
+        "sha256": "783b1882cdc0394f6d032c096da68f8aacf0e8b7d535345e62fb94df525ab37c"
+      },
+      "layer_resolution": {
+        "path": "LAYER_RESOLUTION_UNIFIED.json",
+        "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
+      },
+      "layer_tree_contract": "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265",
+      "eyelid_controls": "New instances reuse the unchanged 2.4.19 body. Positive local Z on the blink and individual lid controls opens T0–T6 using native shape keys after head preparation. T7 remains raw skin."
+    },
+    "2.4.21": {
+      "source_version": "2.4.19",
+      "source": {
+        "path": "oxal_baipo_mc_body_2_4_19.blend",
+        "sha256": "3660dc6da47deeb6ec6865c953d847dc8e5efa0bccd5cf05965a183fa9837baa"
+      },
+      "body": {
+        "path": "oxal_baipo_mc_body_2_4_19.blend",
+        "sha256": "e97b57b62f595f1db132c2817e00bfdb04931bdcf070448a3596ef8d9e9f47c2"
+      },
+      "armor": {
+        "path": "oxal_armor_parts_2_4_17.blend",
+        "sha256": "8da7dd8eb7ee8de4408cc38136a1486c5fc1c20e3ac957d4d6181beaf6dd7009"
+      },
+      "armor_bindings": {
+        "path": "ARMOR_2_4_17.json",
+        "sha256": "783b1882cdc0394f6d032c096da68f8aacf0e8b7d535345e62fb94df525ab37c"
+      },
+      "layer_resolution": {
+        "path": "LAYER_RESOLUTION_UNIFIED.json",
+        "sha256": "29644159ac57be1171e771839da222061a993bef802a87be3db4379b4ed4ed08"
+      },
+      "layer_tree_contract": "24916229605949ab611944d6c7c00296a680bc92ef7cc569df4ed3407b179265",
+      "eyelid_controls": "New instances reuse the unchanged 2.4.19 body. Positive local Z on the blink and individual lid controls opens T0–T6 using native shape keys after head preparation. T7 remains raw skin.",
+      "cape_uv": "The private 2.4.2 cape mesh now has a correctly oriented UVMap for built-in capes and an active 2:1 map for imported textures. Explicit back repair applies the same layout to intact legacy capes.",
+      "cape_source": {
+        "path": "oxal_back_parts_2_4_2.blend",
+        "sha256": "eb7a79763a3f96e777c9bb8e7858c19d0cf766d2b723cf59371cf1cb3c99c2e8"
+      }
     }
   },
   "source_kind": "offline derivative of authored complete standalone native model",
@@ -2331,7 +2419,7 @@
   "lossless_containers": {
     "manifest": "../CONTAINERS.json",
     "source_git_commit": "154b734c534803b2b4c6fcf0ac4cd2920baf1db3",
-    "historical_derivation_hashes": "Authoring history retains original Git-container hashes. Current versions/derived entries identify the repacked runtime containers; decoded payloads remain identical."
+    "historical_derivation_hashes": "Original authoring hashes and source versions are retained. Current template hashes include the portable-path cleanup recorded in CONTAINERS.json."
   },
   "legacy_compat_parts": {
     "path": "oxal_compat_parts.blend",
@@ -2419,7 +2507,7 @@
   },
   "legacy_compat_names": {
     "path": "oxal_compat_names.blend",
-    "sha256": "41041cc4dccdf0ed2e6e245a9c13fca592470b7b5d6449dd62bd0c565d784187",
+    "sha256": "46a777d226f49a7006e4ae086b282c9f3ef1cd18d92e0c1fc8363804440ff68e",
     "declaration": "COMPAT_NAMES.json",
     "declaration_sha256": "367b544c01be289d0db83dc24dfabb4b93a3145573721074e70aeabccd9d42f8",
     "source": {

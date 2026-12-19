@@ -19,6 +19,7 @@ from ...util.ownership import (
     require_owned,
 )
 from ...util.resources import ASSET_ID, INSTANCE, VERSION, live_ids
+from . import asset_catalog as catalog
 from . import asset_contracts as contracts
 from . import asset_rigs as rigs
 
@@ -61,7 +62,8 @@ def _key(obj, *, textures=True):
     values = [obj.type,obj.parent_bone,obj.get("oxal_mc_studio_model_part",""),obj.get("oxal_mc_studio_structure_part",""),
               obj.get("oxal_mc_studio_bed_color",-1),obj.get("oxal_mc_studio_fishing_phase",""),
               obj.get("oxal_mc_studio_representation",""),bool(obj.get("oxal_mc_studio_effect_geometry")),obj.get("oxal_mc_studio_native_state",-1)]
-    values.extend((obj.get("oxal_mc_studio_native_particle_kind",""),obj.get("oxal_mc_studio_source_variant","")))
+    values.extend((obj.get("oxal_mc_studio_native_particle_kind",""),obj.get("oxal_mc_studio_source_variant",""),
+                   bool(obj.get("oxal_mc_studio_replaced_geometry"))))
     if textures and obj.type == "MESH":
         values.append(tuple(slot.material.get("oxal_mc_studio_texture_key","") if slot.material else "" for slot in obj.material_slots))
     if obj.get("oxal_mc_studio_effect_geometry"):
@@ -73,11 +75,36 @@ def _key(obj, *, textures=True):
     return tuple(values)
 
 
-def _pairs(old,new):
-    remaining_old,remaining_new = set(old),set(new)
-    mapping = {}
+_INACTIVE_STAGE = "blockloom_inactive_stage_shape"
+
+
+def _stage_shape(mesh):
+    if not mesh.vertices and _INACTIVE_STAGE in mesh:
+        return mesh[_INACTIVE_STAGE]
+    return contracts.digest(sorted(tuple(round(float(v), 6) for v in p.co) for p in mesh.vertices))
+
+
+def _pairs(old,new, *, split_stage=False, legacy=None):
+    from .asset_components import pairs
+
+    mapping = pairs(old, new, legacy or {})
+    remaining_old,remaining_new = set(old) - set(mapping.values()), set(new) - set(mapping)
     def geometry(obj):
         if obj.type != "MESH":return None
+        if split_stage:
+            return _stage_shape(obj.data)
+        # Identical parts occur at several levels/positions in these models.
+        # Match only unambiguous generated driver paths or local placements,
+        # never translated object names, iteration order or current fall pose.
+        owner = obj.parent
+        identifier = owner.get("oxal_mc_studio_library_identifier") if owner else None
+        if identifier in {"minecraft:icicle", "minecraft:pointed_dripstone"}:
+            return tuple(sorted(
+                (path, index, expr, tuple(t["data_path"] for _, _, targets in variables for t in targets))
+                for path, index, _, expr, variables in rigs.driver_records(obj)
+            ))
+        if identifier in {"blockloom:end_portal", "blockloom:nether_portal", "minecraft:decorated_pot"}:
+            return tuple(round(v, 5) for row in obj.matrix_basis for v in row)
         return tuple(sorted(tuple(round(float(value),6) for value in vertex.co) for vertex in obj.data.vertices))
     for textures in (True,False):
         old_groups,new_groups = defaultdict(list),defaultdict(list)
@@ -118,6 +145,37 @@ def _pairs(old,new):
     return mapping,remaining_old,remaining_new
 
 
+def _split_stage_pairs(transaction, collection, staged, root, body, old, new):
+    """Keep legacy child object IDs and bindings while a stage omits their faces."""
+    from . import asset_components
+
+    directional = root.get("oxal_mc_studio_library_identifier", "").endswith(("_wall", "_fence"))
+    if directional:
+        mapping, retired, fresh = asset_components.wall_pairs(old, new)
+    else:
+        mapping, retired, fresh = _pairs(set(old) - {root}, set(new) - {body}, split_stage=True)
+        mapping[body] = root
+        # Ambiguous matches still go through the normal refusal path.
+        if any(obj.type == "MESH" for obj in fresh):
+            return mapping, retired, fresh
+    for obj in tuple(retired):
+        if (obj.type != "MESH" or (obj != root and obj.parent != root) or obj.get("oxal_mc_studio_effect_geometry")
+                or obj.data.shape_keys or obj.data.animation_data):
+            continue
+        mesh = transaction.track(bpy.data.meshes.new(obj.data.name))
+        mesh[_INACTIVE_STAGE] = _stage_shape(obj.data)
+        if directional:
+            mesh[asset_components.ROLE] = asset_components.wall_part(obj.data)
+        for material in obj.data.materials:
+            mesh.materials.append(material)
+        inactive = transaction.track(bpy.data.objects.new(obj.name, mesh))
+        collection.objects.link(inactive)
+        inactive.parent = staged
+        mapping[inactive] = obj
+        retired.remove(obj)
+    return mapping, retired, fresh
+
+
 def _mapped_records(owner,mapping):
     records = rigs.driver_records(owner)
     for _,_,_,_,variables in records:
@@ -129,11 +187,11 @@ def _mapped_records(owner,mapping):
     return records
 
 
-def _animated_channels(owner):
+def _bound_curves(owner):
     """Include every bound Action slot, even muted or nested NLA strips."""
     animation = owner.animation_data
     if animation is None:
-        return set()
+        return
 
     def bindings(strips):
         for strip in strips:
@@ -141,8 +199,42 @@ def _animated_channels(owner):
             yield from bindings(getattr(strip,"strips",()))
 
     sources = [animation, *[strip for track in animation.nla_tracks for strip in bindings(track.strips)]]
-    return {(curve.data_path,curve.array_index) for source in sources
-            for curve in action_fcurves(source.action,slot=getattr(source,"action_slot",None))}
+    for source in sources:
+        yield from action_fcurves(source.action,slot=getattr(source,"action_slot",None))
+
+
+def _animated_channels(owner):
+    return {(curve.data_path, curve.array_index) for curve in _bound_curves(owner)}
+
+
+def _follow_lid(rig, repair):
+    """Do not migrate an independent latch as a side effect of variant edits."""
+    if rig is None or "箱盖限角检查" not in rig:
+        return True
+    for lid, lock in (("手动 · 箱盖", "手动 · 锁扣"), ("手动 · 载物_lid", "手动 · 载物_lock")):
+        latch = rig.pose.bones.get(lock)
+        if latch is None or latch.parent == rig.pose.bones.get(lid):
+            continue
+        if not repair:
+            return False
+        # A common workaround was to key the opening angle on BOTH bones.
+        # Preserve those clips rather than applying the same motion twice.
+        # Whole-pose keying often inserts identity channels, which are safe.
+        paths = {latch.path_from_id(p): p for p in (
+            "rotation_euler", "rotation_quaternion", "rotation_axis_angle"
+        )}
+        for curve in _bound_curves(rig):
+            kind = paths.get(curve.data_path)
+            if not kind or (kind in ("rotation_euler", "rotation_axis_angle") and curve.array_index != 0):
+                continue
+            rest = float(kind == "rotation_quaternion" and curve.array_index == 0)
+            if (curve.modifiers or curve.sampled_points or any(
+                    abs(point[1] - rest) > 1e-7 for key in curve.keyframe_points
+                    for point in (key.co, key.handle_left, key.handle_right))):
+                raise ValueError("锁扣已有独立开合动画，跟随箱盖会叠加旋转，已保留原绑定和动作")
+        if abs(latch.matrix_basis.to_euler().x) > 1e-6:
+            raise ValueError("锁扣已有独立开合角度，跟随箱盖会叠加旋转，已保留原绑定和姿态")
+    return True
 
 
 def _extended_firework_stage(current, incoming, bone):
@@ -309,6 +401,22 @@ def _value(value):
     return value
 
 
+def _preserve_data_properties(previous, incoming):
+    """Carry user metadata across a generated Mesh or Armature replacement."""
+    if previous == incoming:
+        return
+    for key, value in previous.items():
+        if key.startswith(("oxal_mc_studio_", "blockloom_")):
+            continue
+        if key in incoming:
+            if _value(value) != _value(incoming[key]):
+                raise ValueError("新模型与已有数据属性冲突，未覆盖：" + key)
+            continue
+        incoming[key] = value
+        if not hasattr(value, "items") and value is not None:
+            incoming.id_properties_ui(key).update_from(previous.id_properties_ui(key))
+
+
 def _constraint(source,pose,mapping):
     target = pose.constraints.get(source.name)
     if target is not None and target.type != source.type:
@@ -335,15 +443,16 @@ def _rig_publish(target,source,mapping,previous,*,variant_state=None):
         animated = _animated_channels(target)
         if target.animation_data:
             animated.update((curve.data_path, curve.array_index) for curve in target.animation_data.drivers)
-        for spec in json.loads(source.get("oxal_mc_studio_state_controls", "[]")):
-            prop = spec["property"]
-            if not prop.startswith("状态 · ") or prop.removeprefix("状态 · ") not in variant_state:
+        from .asset_states import variant_controls
+
+        for bone, current_values in variant_controls(target, include_dormant=True):
+            # Editing placement alone must not snap a partially open lid/door
+            # to a detent, or overwrite a keyed control.
+            if not any(key in variant_state and variant_state[key] != value for key, value in current_values.items()):
                 continue
-            bone = target.pose.bones.get(spec.get("bone", "控制 · " + spec["label"]))
-            if bone is not None:
-                path = bone.path_from_id("location")
-                if (path, 0) not in animated:
-                    state_bones.add(bone.name)
+            path = bone.path_from_id("location")
+            if (path, 0) not in animated:
+                state_bones.add(bone.name)
     if source.get("blockloom_firework_launch_schema") or source.get("blockloom_firework_schema"):
         literal_controls.add("发射拖尾方向")
     missing = set(previous)-set(source.pose.bones.keys())
@@ -408,6 +517,7 @@ def _rig_publish(target,source,mapping,previous,*,variant_state=None):
             actual_target = getattr(existing,"target",None)
             if expected_target is not None and mapping.get(expected_target,expected_target) != actual_target:
                 raise ValueError("现有骨骼约束实际目标已改变，未覆盖")
+    _preserve_data_properties(target.data, source.data)
     target.data = source.data
     for pose in target.pose.bones:
         staged = source.pose.bones[pose.name]
@@ -552,7 +662,9 @@ def _materials(transaction,root,old_obj,new_obj,cache,enchanted):
                         asset_pbr.refresh(transaction,result,Path(path),key=key,scene=root.users_scene[0],tree=result_tree,maps=maps)
                 if enchantment.inspect(previous):
                     enchantment.stamp(result)
+            from .asset_states import repair_copper
             from .asset_surfaces import bridge_existing, bridge_layers, bridge_shadow
+            repair_copper(transaction,root,result,staged)
             result = bridge_layers(transaction,root,result,staged,old_materials)
             result = bridge_existing(transaction,root,result,staged)
             result = bridge_shadow(transaction,root,result,staged)
@@ -570,6 +682,16 @@ def _materials(transaction,root,old_obj,new_obj,cache,enchanted):
                 result = assets._set_glint(transaction,root,result)
             cache[lookup] = result
         new_obj.data.materials[i] = cache[lookup]
+
+
+def _remap_parent(obj, mapping):
+    parent = mapping.get(obj.parent)
+    if parent is not None and obj.parent != parent:
+        # Assigning Object.parent resets the bind offset. The destination
+        # already has the staged rest bones; keep the generated inverse.
+        inverse = obj.matrix_parent_inverse.copy()
+        obj.parent = parent
+        obj.matrix_parent_inverse = inverse
 
 
 def _remap_created(transaction,mapping):
@@ -593,8 +715,7 @@ def _remap_created(transaction,mapping):
                         if isinstance(value,bpy.types.ID) and value in mapping:
                             socket.default_value = mapping[value]
         if isinstance(item,bpy.types.Object):
-            if item.parent in mapping:
-                item.parent = mapping[item.parent]
+            _remap_parent(item, mapping)
             for constraint in item.constraints:
                 target = getattr(constraint,"target",None)
                 if target in mapping:
@@ -675,6 +796,7 @@ def rebuild(scene,root,options,*,repair=False):
                   and root[assets.IDENTIFIER].startswith("image:"))
     mesh_root = assets.is_mesh_root(root)
     old_rig = contracts.control_rig(root)
+    follow_lid = _follow_lid(old_rig, repair)
     old_pose = _pose_snapshot(old_rig)
     keep_old_firework_order = False
     if root.get("blockloom_firework_launch_schema") and not root.get("blockloom_firework_order"):
@@ -694,6 +816,40 @@ def rebuild(scene,root,options,*,repair=False):
                   "spawn_entity":options.get("spawn_entity",root.get("oxal_mc_studio_spawn_entity","pig")),
                    "pack_digest":root.get("oxal_mc_studio_pack_digest",""),
                    "_legacy_firework_order": keep_old_firework_order}
+    structure = (catalog.structure_key(root[assets.IDENTIFIER])
+                 if root.get("oxal_mc_studio_presentation_context") == "world" else "")
+    if structure == "half" and not parameters["complete_structure"] and "状态 · half" not in root:
+        parameters["_single_part_mesh"] = True
+    if mesh_root and catalog.joined_block(root[assets.IDENTIFIER]):
+        # Keep legacy objects independently addressable during repair.
+        parameters["_split_stage_parts"] = any(
+            obj != root and obj.type == "MESH" and not obj.get("oxal_mc_studio_effect_geometry")
+            for obj in old_objects
+        )
+    if old_rig is not None:
+        old_specs = json.loads(old_rig.get("oxal_mc_studio_state_controls", "[]"))
+        if root[assets.IDENTIFIER].endswith("_wall") and not root.get("oxal_mc_studio_wall_parts"):
+            # Keep the original part IDs and rail detents on existing walls.
+            # Adding the missing stage explicitly still runs animation preflight.
+            north = next((s for s in old_specs if s["property"] == "状态 · north"), None)
+            if north:
+                rails = len(north["values"])
+                if any(parameters["state"].get(side) == "none" for side in catalog.WALL_SIDES):
+                    rails = 3
+                parameters["_wall_rails"] = rails
+        parameters["_existing_state_labels"] = {
+            spec["property"]: spec["label"] for spec in old_specs
+            if spec["property"].startswith("状态 · ")
+        }
+        # A repair must not reinterpret existing rail positions as different
+        # stages. Explicitly selecting the new stage still runs animation preflight.
+        base_stage = catalog.BASE_STAGES.get(root.get(assets.IDENTIFIER, ""))
+        if base_stage:
+            key, value = base_stage
+            if parameters["state"].get(key) != value:
+                for spec in old_specs:
+                    if spec["property"] == "状态 · " + key and value not in spec["values"]:
+                        parameters["_legacy_stage"] = (key, tuple(spec["values"]))
     if root.get(assets.IDENTIFIER) == "blockloom:mining_block":
         parameters["_keep_legacy_mining_block"] = not root.get("blockloom_mining_transparent_overlay")
     particle_tool=assets.asset_extensions.particles_module(root)
@@ -737,7 +893,7 @@ def rebuild(scene,root,options,*,repair=False):
         scene.collection.children.link(collection)
         if staged.type == "ARMATURE":
             rigs.build_subrigs(transaction,scene,collection,staged,root[assets.IDENTIFIER])
-            rigs.build(transaction,scene,collection,staged,root[assets.IDENTIFIER])
+            rigs.build(transaction,scene,collection,staged,root[assets.IDENTIFIER],follow_lid=follow_lid)
             if parameters["special"]:
                 assets.asset_authored.attachments(
                     transaction, scene, collection, staged, root[assets.IDENTIFIER],
@@ -756,6 +912,12 @@ def rebuild(scene,root,options,*,repair=False):
         )
 
         prepare_base_frame(transaction, staged)
+        from . import asset_components
+
+        nested = asset_components.retains_pivots(root)
+        if nested and assets._plain_item_body(transaction, staged) is None:
+            raise ValueError("旧版静态部件具有独立关系，保留原有层级")
+        body = None
         if root.get("blockloom_item_mesh_root"):
             body = assets._plain_item_body(transaction, staged)
             if body is None:
@@ -767,7 +929,34 @@ def rebuild(scene,root,options,*,repair=False):
         if root.get(asset_mining.MARK) or options.get("mining_cracks"):
             mining_rig = asset_mining.attach(transaction, scene, collection, staged, materials=False)
         following = tuple(staged.children_recursive)
-        mapping,retired,fresh = _pairs(old_objects,following)
+        legacy = asset_components.legacy_frames(scene, root, old_objects, parameters) if body is not None or nested else {}
+        if structure and (staged.type == "ARMATURE" or not catalog.joined_block(root[assets.IDENTIFIER])):
+            halves = asset_components.structure_pairs(
+                transaction, collection, structure, root, staged, old_objects, following,
+            )
+            mapping, retired, fresh = _pairs(set(old_objects)-set(halves.values()), set(following)-set(halves))
+            mapping.update(halves)
+        elif nested:
+            # Keep all existing Empty objects, their animation and their
+            # parenting. Only the newly staged mesh data is remapped.
+            mapping, retired, fresh = _pairs([o for o in old_objects if o.type != "EMPTY"], following, legacy=legacy)
+        elif body is not None and (root[assets.IDENTIFIER] == "minecraft:decorated_pot"
+                                 or (root[assets.IDENTIFIER].endswith("_banner") and _key(root) == _key(body))):
+            # The flattened primary mesh carries the root's transform, while
+            # the other pieces retain their separate local pivots.
+            mapping, retired, fresh = _pairs(set(old_objects) - {root}, set(following) - {body}, legacy=legacy)
+            mapping[body] = root
+        elif body is not None and parameters.get("_split_stage_parts"):
+            mapping, retired, fresh = _split_stage_pairs(
+                transaction, collection, staged, root, body, old_objects, following
+            )
+        else:
+            mapping,retired,fresh = _pairs(old_objects,following,legacy=legacy)
+        if body is not None or nested:
+            asset_components.preserve_extra(transaction, collection, root, staged, retired, mapping, legacy)
+            for incoming, existing in mapping.items():
+                if existing != root and incoming.type == "MESH":
+                    asset_components.preserve_pivot(existing, incoming, legacy)
         from . import asset_armor
 
         armor_cleanup = asset_armor.legacy_cleanup(root, staged, mapping, _animated_channels)
@@ -921,6 +1110,14 @@ def rebuild(scene,root,options,*,repair=False):
             root["oxal_mc_studio_control_rig"] = staged
         elif staged.type == "ARMATURE":
             _rig_publish(mapping[staged], staged, mapping, old_pose, variant_state=options.get("state"))
+        elif (structure == "half" and root.type == "EMPTY" and not repair and
+              "half" in options.get("state", {}) and "状态 · half" in staged):
+            # An Action/NLA or external driver remains authoritative. Preserve
+            # custom motion on repair, and apply only an explicit manual edit.
+            path = '["状态 · half"]'
+            if (not any(channel == path for channel, _ in _animated_channels(root)) and
+                    not (root.animation_data and root.animation_data.drivers.find(path))):
+                root["状态 · half"] = staged["状态 · half"]
         retired_launch_modifier = None
         for new,old in tuple(mapping.items()):
             if new == staged:
@@ -935,16 +1132,36 @@ def rebuild(scene,root,options,*,repair=False):
                 publish_staged(transaction,root,old,new)
             if old.type == "ARMATURE":
                 _rig_publish(old,new,mapping,_pose_snapshot(old))
+            elif old.type == "LIGHT":
+                from . import asset_light_links
+                asset_light_links.publish(transaction, scene, root, mapping, old, new)
+                rigs.install_drivers(old, _mapped_records(new, mapping))
             elif old.type not in {"EMPTY","LIGHT","CURVE"}:
-                old.data = new.data
                 if old.type == "MESH":
+                    _preserve_data_properties(old.data, new.data)
+                old.data = new.data
+                if old.type == "MESH" and not (structure and not new.data.vertices):
                     # Object-linked overrides survive a Mesh replacement. Keep
                     # their link mode, but publish the prepared actual surface.
+                    # A dormant half has no new surface to publish.
                     for slot, material in zip(old.material_slots, tuple(new.data.materials), strict=True):
                         if slot.link == "OBJECT":
                             slot.material = material
                 if old != root and root.get("oxal_mc_studio_presentation_context") != "slot":
                     rigs.install_drivers(old,_mapped_records(new,mapping))
+                if structure and "oxal_mc_studio_native_state" in old and "oxal_mc_studio_native_state" not in new:
+                    # Removing a generated visibility driver leaves Blender's
+                    # last evaluated hide flag in place, even on a whole plant.
+                    visibility = old.hide_viewport, old.hide_render
+
+                    def restore_part(obj=old, flags=visibility):
+                        obj.hide_viewport, obj.hide_render = flags
+
+                    transaction.on_rollback(restore_part)
+                    old.hide_viewport, old.hide_render = new.hide_viewport, new.hide_render
+                    for key in ("oxal_mc_studio_native_state", "oxal_mc_studio_state_recipe"):
+                        if key in old:
+                            del old[key]
                 if new == staged.get("blockloom_firework_emitter"):
                     from .asset_fireworks import restore_native_emitter
 
@@ -961,7 +1178,7 @@ def rebuild(scene,root,options,*,repair=False):
                         old.hide_viewport = old.hide_render = False
             else:
                 rigs.install_drivers(old,_mapped_records(new,mapping))
-            if old != root and not (new.get("oxal_mc_studio_representation") and old.type == "EMPTY"):
+            if old != root and not nested and not (new.get("oxal_mc_studio_representation") and old.type == "EMPTY"):
                 old.parent = mapping.get(new.parent,new.parent)
                 old.parent_type,old.parent_bone = new.parent_type,new.parent_bone
                 old.matrix_parent_inverse = new.matrix_parent_inverse
@@ -972,8 +1189,7 @@ def rebuild(scene,root,options,*,repair=False):
         for new in fresh:
             destination.objects.link(new)
             collection.objects.unlink(new)
-            if new.parent in mapping:
-                new.parent = mapping[new.parent]
+            _remap_parent(new, mapping)
         if helper:
             destination.objects.link(staged)
             collection.objects.unlink(staged)
@@ -1026,19 +1242,11 @@ def rebuild(scene,root,options,*,repair=False):
         contracts.stamp(root, transaction=transaction)
         if root.type == "ARMATURE":
             root["oxal_mc_studio_rig_driver_contract"] = rigs.driver_contract(root)
-        # Complete fallible image/cache preparation before releasing old IDs.
-        for item in live_ids(transaction.ids):
-            if isinstance(item, bpy.types.Image):
-                transaction.image_paths.prepare(item)
-        transaction.seal()
-        if retired_launch_modifier is not None:
-            emitter, modifier = retired_launch_modifier
-            emitter.modifiers.remove(modifier)
-        for old, _new, modifier in armor_cleanup:
-            old.modifiers.remove(modifier)
+        # Finish layout, image IO and ownership checks before retiring any
+        # original object or modifier. Rollback needs those RNA handles.
         if removed:
             require_owned(root,removed)
-            bpy.data.batch_remove(ids=live_ids(removed))
+        transaction.prepare_commit()
         discarded = [new for new in mapping if new != staged]
         if not helper:
             discarded.append(staged)
@@ -1051,5 +1259,13 @@ def rebuild(scene,root,options,*,repair=False):
                 bpy.data.objects.remove(item,do_unlink=True)
         transaction.forget(collection)
         bpy.data.collections.remove(collection)
-        transaction.commit()
+        if retired_launch_modifier is not None:
+            emitter, modifier = retired_launch_modifier
+            emitter.modifiers.remove(modifier)
+        for old, _new, modifier in armor_cleanup:
+            old.modifiers.remove(modifier)
+        if removed:
+            bpy.data.batch_remove(ids=live_ids(removed))
+        transaction.finish_commit()
+        transaction.cleanup()
     return {"message":"已修复旧Beta，保留实例身份、动画、材质与绑定" if repair else "已应用变体，保留实例动画、材质与绑定"}

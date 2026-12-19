@@ -1,0 +1,4 @@
+interface:
+  display_name: "BlockLoom 侧边栏 UI 布局"
+  short_description: "设计与检查 Blender N 侧栏的面板顺序、折叠分组、宽度适配和交互状态"
+  default_prompt: "用 $blockloom-ui-layout 检查 BlockLoom 侧栏的分组和窄栏排版，指出需要调整的控件及验证方法。"

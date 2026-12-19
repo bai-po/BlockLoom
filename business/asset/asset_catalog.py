@@ -42,6 +42,75 @@ class Entry:
 WALL_ITEMS={"wall_torch":"torch","soul_wall_torch":"soul_torch","copper_wall_torch":"copper_torch","redstone_wall_torch":"redstone_torch"}
 
 
+# These world models have no items/<block>.json. Use their inventory
+# counterpart only for item presentations; keep the block ID in the scene.
+BLOCK_ITEMS = {
+    "carrots": "carrot",
+    "potatoes": "potato",
+    "beetroots": "beetroot_seeds",
+    "pitcher_crop": "pitcher_pod",
+    "torchflower_crop": "torchflower_seeds",
+    "cocoa": "cocoa_beans",
+    "sweet_berry_bush": "sweet_berries",
+    "melon_stem": "melon_seeds",
+    "attached_melon_stem": "melon_seeds",
+    "pumpkin_stem": "pumpkin_seeds",
+    "attached_pumpkin_stem": "pumpkin_seeds",
+    "cave_vines": "glow_berries",
+    "cave_vines_plant": "glow_berries",
+    "bamboo_sapling": "bamboo",
+    "big_dripleaf_stem": "big_dripleaf",
+    "kelp_plant": "kelp",
+    "twisting_vines_plant": "twisting_vines",
+    "weeping_vines_plant": "weeping_vines",
+    "tall_seagrass": "seagrass",
+    "frosted_ice": "ice",
+    "water_cauldron": "cauldron",
+    "powder_snow_cauldron": "cauldron",
+    "lava_cauldron": "cauldron",
+}
+
+# Multipart recipes omit the state where only the base mesh is drawn.
+BASE_STAGES = {
+    "minecraft:bamboo": ("leaves", "none"),
+    "minecraft:pink_petals": ("flower_amount", "1"),
+    "minecraft:wildflowers": ("flower_amount", "1"),
+    "minecraft:composter": ("level", "0"),
+}
+MULTIPART_STAGES = frozenset(BASE_STAGES) | {"minecraft:leaf_litter", "minecraft:pitcher_crop"}
+WALL_SIDES = ("north", "east", "south", "west")
+
+
+def structure_key(identifier: str) -> str:
+    """The two placement halves of beds, doors and tall plants (never slab/stair halves)."""
+    if not identifier.startswith("minecraft:"):
+        return ""
+    fields = schema(identifier)
+    if set(fields.get("half", ())) == {"lower", "upper"}:
+        return "half"
+    return "part" if set(fields.get("part", ())) == {"head", "foot"} else ""
+
+
+def joined_block(identifier: str) -> bool:
+    """These plain variants need a stable mesh as their number of pieces changes."""
+    return identifier in MULTIPART_STAGES or identifier.endswith(("_wall", "_fence"))
+
+PLANT_ALIASES = {
+    "minecraft:wheat": ("小麦植株",),
+    "minecraft:cave_vines": ("发光浆果", "glow_berries"),
+    "minecraft:cave_vines_plant": ("发光浆果", "glow_berries"),
+    "minecraft:sweet_berry_bush": ("sweet_berries",),
+    "minecraft:carrots": ("胡萝卜作物",),
+    "minecraft:potatoes": ("马铃薯作物",),
+    "minecraft:beetroots": ("甜菜植株", "甜菜作物"),
+    "minecraft:cocoa": ("可可豆", "cocoa_beans"),
+    "minecraft:bamboo_sapling": ("竹苗", "竹子幼苗"),
+    "minecraft:mangrove_propagule": ("红树苗",),
+    "minecraft:nether_wart": ("地狱疣",),
+    "minecraft:nether_wart_block": ("地狱疣块",),
+}
+
+
 PORTALS = {"blockloom:end_portal_block": "末地传送门方块", "blockloom:end_portal": "末地传送门（完整）",
            "blockloom:nether_portal_block": "下界传送门方块", "blockloom:nether_portal": "下界传送门（黑曜石框架）"}
 
@@ -55,6 +124,8 @@ def item_identifier(identifier: str) -> str:
     if identifier == OMINOUS_BANNER:
         return "minecraft:white_banner"
     namespace,short=identifier.split(":",1) if ":" in identifier else ("minecraft",identifier)
+    if namespace == "minecraft" and short in BLOCK_ITEMS:
+        return "minecraft:" + BLOCK_ITEMS[short]
     return namespace+":"+WALL_ITEMS.get(short,short)
 
 
@@ -65,6 +136,7 @@ def entries() -> tuple[Entry, ...]:
         for identifier in category["items"]:
             key = identifier if ":" in identifier else "minecraft:" + identifier
             categories.setdefault(key, set()).add(category["id"])
+    categories.setdefault("minecraft:wheat", set()).add("natural_blocks")
     language = read(resource("minecraft:zh_cn", "lang"))
     found = []
     for path in sorted((ROOT / "assets/minecraft/items").glob("*.json")):
@@ -90,11 +162,22 @@ def entries() -> tuple[Entry, ...]:
     if effect_path.is_file():
         for item in read(effect_path).get("entries",[]):
             found.append(Entry(item["identifier"],item["label"],tuple(item.get("categories",("EFFECTS",)))))
+    existing = {entry.identifier for entry in found}
+    for short, item in BLOCK_ITEMS.items():
+        identifier = "minecraft:" + short
+        if identifier in existing:
+            continue
+        label = language["block.minecraft." + short]
+        if short in {"carrots", "potatoes", "beetroots"}:
+            label += "植株"
+        category = "functional_blocks" if item == "cauldron" else "natural_blocks"
+        found.append(Entry(identifier, label, (category,)))
     return tuple(found)
 
 
 def filtered(search: str = "", category: str = "ALL", *, particles=False) -> tuple[Entry, ...]:
     needle = search.casefold().strip()
+    alternate = needle.replace("土豆", "马铃薯")
     originals = read(ROOT / "effect_catalog.json").get("original_items", ()) if particles else ()
     return tuple(
         entry
@@ -105,6 +188,8 @@ def filtered(search: str = "", category: str = "ALL", *, particles=False) -> tup
                or (category == "emitter" and (entry.identifier.startswith(("oxal:v14_", "oxal:java_")) or entry.identifier == "oxal:spores")))
         and (
             not needle or needle in entry.label.casefold() or needle in entry.identifier
+            or (alternate != needle and alternate in entry.label)
+            or any(alternate in alias for alias in PLANT_ALIASES.get(entry.identifier, ()))
         )
     )
 
@@ -268,7 +353,12 @@ def schema(identifier: str) -> dict[str, tuple[str, ...]]:
         if choices and choices <= {"true", "false"}:
             choices.update(("true", "false"))
     short = identifier.split(":")[-1]
-    if short in {"fire","soul_fire"}:
+    if short.endswith("_wall"):
+        # The disconnected side has no model, hence no multipart condition.
+        for direction in WALL_SIDES:
+            if values.get(direction) == {"low", "tall"}:
+                values[direction].add("none")
+    if short == "fire":
         for direction in ("north","east","south","west","up"):
             values[direction] = {"false","true"}
     if short.endswith("chest") and "chestplate" not in short:
@@ -306,6 +396,9 @@ def schema(identifier: str) -> dict[str, tuple[str, ...]]:
     item_path=resource(identifier,"items")
     if item_path.is_file():
         item_properties(read(item_path))
+    base_stage = BASE_STAGES.get(identifier if ":" in identifier else "minecraft:" + short)
+    if base_stage and base_stage[0] in values:
+        values[base_stage[0]].add(base_stage[1])
     result = {key: tuple(sorted(options)) for key, options in values.items()}
     if short.endswith("_banner"):
         result.update(banner_mode=("custom", "ominous"), banner_base=BANNER_DYES,
@@ -447,9 +540,18 @@ def plan(
     options = schema(identifier)
     normalized = default_state(identifier, options)
     for key, value in (state or {}).items():
+        # Older imports stored fire's five face flags on soul fire, whose
+        # multipart model has no conditional faces.
+        if identifier == "minecraft:soul_fire" and key in {"north","east","south","west","up"} and value in ("false","true"):
+            continue
         if key not in options or str(value) not in options[key]:
             raise ValueError(f"方块状态无效：{key}={value}")
         normalized[key] = str(value)
+    if context == "world" and identifier in {"minecraft:pitcher_crop", "pitcher_crop"} and int(normalized["age"]) < 3:
+        # The upper models for young plants are empty particle definitions.
+        # Avoid falling through to the inventory pod in their place.
+        normalized["half"] = "lower"
+        complete = False
     if context == "world" and complete and set(options.get("half", ())) == {"lower", "upper"}:
         normalized["half"] = "lower"
         lower, _ = plan(
@@ -520,6 +622,11 @@ def plan(
                 descriptors.append(
                     choice[shape % len(choice)] if isinstance(choice, list) else choice
                 )
+        if not descriptors and identifier.endswith("_wall"):
+            # An isolated wall is one post, never the inventory cross-section.
+            # Keep its old state index distinct from an explicitly raised post.
+            post = next(p for p in block["multipart"] if p["when"] == {"up": "true"})
+            descriptors.append({**post["apply"], "_oxal_isolated_post": True})
         if descriptors and any(
             model(desc["model"]).get("elements") for desc in descriptors
         ):
@@ -535,6 +642,9 @@ def plan(
 
 def preview_path(identifier: str) -> Path | None:
     """Resolve a texture for an explicitly requested catalog refresh."""
+    if identifier == "minecraft:bell":
+        # The baked block preview only shows the support, without the entity.
+        return resource("minecraft:item/bell", "textures", ".png")
     for suffix in (".webp", ".png"):
         baked = ROOT / "preview" / (identifier.replace(":", "_") + suffix)
         if baked.is_file():

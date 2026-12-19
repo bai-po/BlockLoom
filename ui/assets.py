@@ -22,6 +22,7 @@ from ..business.asset.asset_camera_facing import available as can_upgrade_camera
 from ..business.asset.asset_effects import CONTROL_LABELS
 from ..business.asset.asset_poses import POSES
 from ..business.asset.asset_rigs import ALIASES, control_bone_name
+from ..business.asset.asset_states import stage_caption, stage_label
 from ..business.asset.assets import IDENTIFIER, root_of, roots
 from ..core.runtime import mutation_allowed
 from ..module import assets
@@ -64,10 +65,33 @@ def publish_potion_items(rows):
         return
     _POTION_ITEMS = tuple((row["key"],row["display"],"",index) for index,row in enumerate(sorted(rows,key=lambda row:row["key"] != "poison")))
 _DISPLAY_SLOTS = (("1", "槽 1", "", 0), ("2", "槽 2", "", 1), ("3", "槽 3", "", 2))
+_STAGE_HINTS = {
+    "minecraft:nether_wart": "阶段 1 和 2 的原版外观相同",
+    "minecraft:nether_wart_block": "调整生长阶段请选「下界疣」",
+    "minecraft:carrot": "调整生长阶段请选「胡萝卜植株」",
+    "minecraft:potato": "调整生长阶段请选「马铃薯植株」",
+    "minecraft:beetroot": "调整生长阶段请选「甜菜根植株」",
+    "minecraft:cocoa_beans": "调整生长阶段请选「可可果」",
+    "minecraft:glow_berries": "调整结果状态请选「洞穴藤蔓」",
+    "minecraft:sweet_berries": "调整生长阶段请选「甜浆果丛」",
+    "minecraft:carrots": "同外观分组  0–1 / 2–3 / 4–6 / 7",
+    "minecraft:potatoes": "同外观分组  0–1 / 2–3 / 4–6 / 7",
+    "minecraft:chorus_flower": "阶段 0–4 同形，5 枯萎",
+    "minecraft:mangrove_propagule": "开启悬挂后可见生长变化",
+    "minecraft:pitcher_crop": "阶段 3 起长出上半部",
+    "minecraft:pitcher_plant": "调整生长阶段请选「瓶子草植株」",
+    "minecraft:torchflower": "查看幼苗请选「火把花植株」",
+    "minecraft:torchflower_crop": "成熟形态请选「火把花」",
+    "minecraft:farmland": "湿度 0–6 同形，7 湿润",
+    "minecraft:bee_nest": "蜂蜜量达到 5 时外观变化",
+    "minecraft:beehive": "蜂蜜量达到 5 时外观变化",
+}
 _STATE_LABELS = {
     "copper_golem_pose":"雕像姿势",
     "facing": "朝向",
     "face": "安装面",
+    "attachment": "安装方式",
+    "locked": "锁定",
     "axis": "轴向",
     "waterlogged": "含水",
     "powered": "充能",
@@ -95,6 +119,8 @@ for _i in range(1, 7):
 _BANNER_LABELS = {'white': '白色', 'orange': '橙色', 'magenta': '品红色', 'light_blue': '淡蓝色', 'yellow': '黄色', 'lime': '黄绿色', 'pink': '粉红色', 'gray': '灰色', 'light_gray': '淡灰色', 'cyan': '青色', 'purple': '紫色', 'blue': '蓝色', 'brown': '棕色', 'green': '绿色', 'red': '红色', 'black': '黑色', 'border': '方框边', 'bricks': '砖纹', 'circle': '圆形', 'creeper': '苦力怕盾徽', 'cross': '斜十字', 'curly_border': '波纹边', 'diagonal_left': '右上三角', 'diagonal_right': '左上三角', 'diagonal_up_left': '右下三角', 'diagonal_up_right': '左下三角', 'flow': '涡流', 'flower': '花朵盾徽', 'globe': '地球', 'gradient': '自上渐淡', 'gradient_up': '自下渐淡', 'guster': '旋风', 'half_horizontal': '上半方形', 'half_horizontal_bottom': '下半方形', 'half_vertical': '右半方形', 'half_vertical_right': '左半方形', 'mojang': 'Mojang徽标', 'piglin': '猪鼻', 'rhombus': '菱形', 'skull': '头颅盾徽', 'small_stripes': '竖条纹', 'square_bottom_left': '右底方', 'square_bottom_right': '左底方', 'square_top_left': '右顶方', 'square_top_right': '左顶方', 'straight_cross': '正十字', 'stripe_bottom': '底横条', 'stripe_center': '中竖条', 'stripe_downleft': '左斜条', 'stripe_downright': '右斜条', 'stripe_left': '右竖条', 'stripe_middle': '中横条', 'stripe_right': '左竖条', 'stripe_top': '顶横条', 'triangle_bottom': '底三角', 'triangle_top': '顶三角', 'triangles_bottom': '底波纹', 'triangles_top': '顶波纹'}
 _VALUE_LABELS = {
     "custom": "自定义", "ominous": "不祥旗帜", "wall": "挂墙", "floor": "落地", "ceiling": "天花板",
+    "single_wall": "单侧墙", "double_wall": "双侧墙",
+    "low": "低", "tall": "高", "none": "无",
     "standing":"站立", "sitting":"坐姿", "running":"奔跑", "star":"星形",
     "true": "开",
     "false": "关",
@@ -193,14 +219,17 @@ class OXALMCSTUDIO_PG_asset_variant(PropertyGroup):
     value: EnumProperty(name="状态", items=variant_items, update=variant_changed)
 
 
-def populate_variants(state, schema, values=None):
+def populate_variants(state, schema, values=None, *, identifier=""):
     state.variants.clear()
     for key, options in schema.items():
-        token = key + ":" + "|".join(options)
-        _enum_cache[token] = tuple(
-            (value, (_BANNER_LABELS.get(value) if key.startswith("banner_") else None)
-             or _VALUE_LABELS.get(value, value), "") for value in options
-        )
+        # A four-position rail can represent ice cracks or plant growth.
+        token = (identifier + ":" if stage_label(identifier, key) else "") + key + ":" + "|".join(options)
+        if token not in _enum_cache:
+            _enum_cache[token] = tuple(
+                (value, stage_caption(identifier, key, value, options)
+                 or (_BANNER_LABELS.get(value) if key.startswith("banner_") else None)
+                 or _VALUE_LABELS.get(value, value), "") for value in options
+            )
         row = state.variants.add()
         row.key = key
         row.options_key = token
@@ -224,7 +253,7 @@ def selected_changed(self, context):
         self.shape_schema_json = row.shape_schema_json
         self.shape_choice = "0"
         populate_variants(
-            self, json.loads(row.schema_json), json.loads(row.defaults_json)
+            self, json.loads(row.schema_json), json.loads(row.defaults_json), identifier=row.identifier
         )
     else:
         self.variants.clear()
@@ -269,7 +298,8 @@ def publish_shapes(state, specification, value=0):
 def publish_variant_editor(state, result):
     # A tool result populates the editor; it is not a new user edit.
     state.variant_instance = ""
-    populate_variants(state, result["variants"], result.get("state", {}))
+    populate_variants(state, result["variants"], result.get("state", {}),
+                      identifier=result.get("variant_identifier", ""))
     state.shape = result.get("shape", 0)
     publish_shapes(state, result.get("shape_schema", {}), result.get("shape", 0))
     state.complete_structure = result.get("complete_structure", True)
@@ -474,6 +504,13 @@ class OXALMCSTUDIO_PG_assets_ui(PropertyGroup):
     creature_wrist: character_wrist.property_for_character(creature=True)
     creature_styles_open: BoolProperty(name="样式与姿态", default=True, options={"SKIP_SAVE"})
     creature_binding_open: BoolProperty(name="物品绑定", options={"SKIP_SAVE"})
+    mob_skin_open: BoolProperty(name="生物皮肤与材质包", options={"SKIP_SAVE"})
+    mob_skin_owner: StringProperty(options={"SKIP_SAVE"})
+    mob_skin_slots: CollectionProperty(type=OXALMCSTUDIO_PG_asset_row, options={"SKIP_SAVE"})
+    mob_skin_rows: CollectionProperty(type=OXALMCSTUDIO_PG_asset_row, options={"SKIP_SAVE"})
+    mob_skin_slot: IntProperty(min=0, options={"SKIP_SAVE"})
+    mob_skin_index: IntProperty(min=0, options={"SKIP_SAVE"})
+    mob_skin_recent: BoolProperty(options={"SKIP_SAVE"})
     creature_armor_open: BoolProperty(name="盔甲设置", options={"SKIP_SAVE"})
     creature_open: BoolProperty(name="生物资产库（测试中）", update=_open_creature_catalog, options={"SKIP_SAVE"})
     creature_category: EnumProperty(name="分类", items=_creature_category_items, default=0,
@@ -507,7 +544,12 @@ class OXALMCSTUDIO_UL_assets(UIList):
         flt_flag=0,
     ):
         if item is not None:
-            icon_value = 0 if self.list_id == "packs" else assets.display_icon(item.identifier, self.list_id)
+            if self.list_id == "mob_skins":
+                icon_value = assets.cached_icon("mobskin:" + item.identifier)
+            elif self.list_id in {"packs", "mob_packs", "mob_slots"}:
+                icon_value = 0
+            else:
+                icon_value = assets.display_icon(item.identifier, self.list_id)
             layout.label(text=item.label, icon_value=icon_value)
 
 
@@ -656,6 +698,10 @@ def draw_creatures(layout, context, *, show_catalog=True):
         if needs_upgrade(root):
             label = "更新所选生物资源" if version == CREATURE_VERSION else "升级所选生物至 v" + CREATURE_VERSION
             _action(layout, label, "CREATURE_UPGRADE", "FILE_REFRESH")
+        else:
+            skins = _section(layout.box(), state, "mob_skin_open")
+            if skins is not None:
+                _draw_mob_skins(skins, state, root)
         _draw_creature_eye_emission(layout, root)
     for old in instances(context.scene):
         if not old.get("blockloom_parts_version") and not old.get("blockloom_native_creature"):
@@ -680,6 +726,52 @@ def draw_creatures(layout, context, *, show_catalog=True):
         row = binding.row(align=True)
         _action(row, "绑定", "CREATURE_BIND", "CONSTRAINT")
         _action(row, "解除", "CREATURE_UNBIND", "X")
+
+
+def _draw_mob_skins(layout, state, root):
+    from ..business.asset.creature_skins import CUSTOM, MERGED
+
+    bar = layout.row(align=True)
+    _action(bar, "皮肤库", "MOB_SKIN_LIST", "ASSET_MANAGER")
+    _action(bar, "最近使用", "MOB_SKIN_LIST", "RECOVER_LAST").destination = "RECENT"
+    if state.mob_skin_owner == root[INSTANCE] and state.mob_skin_slots:
+        layout.label(text="目标贴图槽")
+        layout.template_list("OXALMCSTUDIO_UL_assets", "mob_slots", state, "mob_skin_slots",
+                             state, "mob_skin_slot", rows=min(4, len(state.mob_skin_slots)), maxrows=6)
+        if state.mob_skin_slot < len(state.mob_skin_slots):
+            key = state.mob_skin_slots[state.mob_skin_slot].identifier
+            if key != MERGED:
+                layout.label(text=key.split(":")[-1].split("/")[-1] + ".png", icon="IMAGE_DATA")
+        bar = layout.row(align=True)
+        bar.operator("oxal_mc_studio.asset_file", text="手动换图", icon="FILE_FOLDER").action = "MOB_SKIN_FILE"
+        bar.operator("oxal_mc_studio.asset_file", text="入库 PNG", icon="ADD").action = "MOB_SKIN_ADD"
+        _action(layout, "恢复所选贴图槽", "MOB_SKIN_RESET", "LOOP_BACK")
+        if any(slot.identifier == MERGED for slot in state.mob_skin_slots):
+            if MERGED in root.get(CUSTOM, {}):
+                _action(layout, "退出整图，恢复原分层", "MOB_SKIN_RESET", "LOOP_BACK").creature_part = MERGED
+            else:
+                _action(layout, "合并当前搭配并入库", "MOB_SKIN_MERGE", "DUPLICATE")
+        layout.label(text="最近使用" if state.mob_skin_recent else "本物种皮肤库")
+        layout.template_list("OXALMCSTUDIO_UL_assets", "mob_skins", state, "mob_skin_rows",
+                             state, "mob_skin_index", rows=4)
+        bar = layout.row(align=True)
+        bar.enabled = bool(state.mob_skin_rows)
+        _action(bar, "应用所选", "MOB_SKIN_APPLY", "CHECKMARK")
+        _action(bar, "移出库", "MOB_SKIN_REMOVE", "TRASH")
+    else:
+        layout.label(text="点击皮肤库载入贴图槽", icon="INFO")
+    box = layout.box()
+    bar = box.row(align=True)
+    bar.operator("oxal_mc_studio.asset_file", text="ZIP 材质包入库", icon="ADD").action = "PACK_ADD"
+    _action(bar, "", "PACK_LIST", "FILE_REFRESH")
+    if state.packs:
+        box.template_list("OXALMCSTUDIO_UL_assets", "mob_packs", state, "packs", state, "pack_index", rows=3)
+        if CUSTOM in root:
+            box.label(text="应用整包会替换手动贴图", icon="INFO")
+        _action(box, "应用到当前生物", "MOB_SKIN_PACK", "FILE_REFRESH")
+        box.prop(state, "future_pack")
+        _action(box, "应用后续导入设置", "PACK_FUTURE")
+    _action(box, "恢复全部原版贴图", "MOB_SKIN_ORIGINAL", "LOOP_BACK")
 
 
 def _draw_creature_eye_emission(layout, root):
@@ -923,7 +1015,9 @@ def _draw_firework_controls(layout, root):
 def _draw_particle_sources(layout, root):
     from ..business.asset.asset_particle_color import (
         COLOR_NAME,
+        HEART,
         color_socket,
+        needs_outline_repair,
         source_collection,
     )
 
@@ -933,6 +1027,8 @@ def _draw_particle_sources(layout, root):
     socket = color_socket(root)
     if socket is not None:
         layout.prop(socket, "default_value", text=COLOR_NAME)
+    if root.get(IDENTIFIER) == HEART and needs_outline_repair(collection):
+        _action(layout, "修复 Cycles 粒子描边", "PARTICLE_OUTLINE_REPAIR", "TOOL_SETTINGS")
 
 
 def draw(layout, context):
@@ -1002,6 +1098,7 @@ def draw(layout, context):
                 row.prop(state,"quantity")
             row.prop(state,"replace_occupied")
         selected_id = state.rows[state.index].identifier if 0<=state.index<len(state.rows) else ""
+        variant_id = state.variant_identifier or selected_id
         editing = active is not None and state.variant_instance == active[INSTANCE]
         choices = len(shape_choices(state, context)) > 1
         editor = library
@@ -1023,7 +1120,12 @@ def draw(layout, context):
             if active and active.get(IDENTIFIER,"").split(":")[-1] in {"potion","splash_potion","lingering_potion","tipped_arrow","arrow"}:
                 _action(library,"应用药水预设","POTION","COLOR")
         banner_values = {v.key: v.value for v in state.variants if v.key.startswith("banner_")}
+        young_pitcher = variant_id == "minecraft:pitcher_crop" and any(
+            v.key == "age" and v.value in {"0", "1", "2"} for v in state.variants
+        )
         for variant in state.variants:
+            if young_pitcher and variant.key == "half":
+                continue
             if variant.key.startswith("banner_") and variant.key != "banner_mode":
                 if banner_values.get("banner_mode") == "ominous":
                     continue
@@ -1038,8 +1140,11 @@ def draw(layout, context):
                 in ({"lower", "upper"}, {"head", "foot"})
             )
             variant_row.prop(
-                variant, "value", text=_STATE_LABELS.get(variant.key, variant.key)
+                variant, "value", text=stage_label(variant_id, variant.key) or _STATE_LABELS.get(variant.key, variant.key)
             )
+        hint = _STAGE_HINTS.get(variant_id)
+        if hint:
+            editor.label(text=hint, icon="INFO")
         if choices:
             editor.prop(state, "shape_choice")
         if active is not None and not particle_active:
@@ -1124,7 +1229,8 @@ def draw(layout, context):
                 for spec in dynamic_specs:
                     pose = control_owner.pose.bones.get(spec.get("bone","控制 · "+spec["label"]))
                     if pose is not None:
-                        asset_rail.draw(library, pose, spec["label"])
+                        key = spec["property"].removeprefix("状态 · ")
+                        asset_rail.draw(library, pose, stage_label(active[IDENTIFIER], key) or spec["label"])
                 library.label(text="姿态模式可直接拖动原生骨骼控件",icon="POSE_HLT")
                 _action(library,"进入原生控件姿态模式","POSE_CONTROLS","POSE_HLT")
             if "展示物品旋转" in active:

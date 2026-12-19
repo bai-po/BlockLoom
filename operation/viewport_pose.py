@@ -12,6 +12,7 @@ from ..business.human import viewport_character_state as state
 from ..business.human import viewport_pose as pose
 from ..core.runtime import get_bus, mutation_allowed
 from ..module import human
+from . import viewport_hand
 
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import OperatorReturnItems
@@ -139,7 +140,9 @@ class OXALMCSTUDIO_OT_viewport_pose(Operator):
             }
             self._scene_uid = context.scene.session_uid
             self._xy = xy
-            self._anchor = rig.matrix_world @ rig.pose.bones[bone].head
+            control = rig.pose.bones[bone]
+            anchor = control.custom_shape_transform if transform == "MOVE" and viewport_hand.supports(rig, control) else control
+            self._anchor = rig.matrix_world @ anchor.head
             self._normal = context.region_data.view_rotation @ Vector((0, 0, 1))
             if self._native_ready(context):
                 return self._native(context)
@@ -186,7 +189,9 @@ class OXALMCSTUDIO_OT_viewport_pose(Operator):
         move = self._options["transform"] == "MOVE"
         if not move:
             opts.update(orient_axis="Z", orient_type="VIEW")
-        if state.auto(rig):
+        if move and viewport_hand.can_drag(context):
+            status = viewport_hand.start_drag(release_confirm=True, origin=self._xy)
+        elif state.auto(rig):
             from .viewport_character_keys import invoke_recorded
 
             chosen = [rig.pose.bones[self._options["bones"][0]]]
